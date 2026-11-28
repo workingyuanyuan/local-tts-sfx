@@ -23,7 +23,7 @@ selected = sys.argv[3:] or list(CASES)
 SUFFIX = os.environ.get("LONG_SUFFIX", "")
 jobs = {}
 for name in selected:
-    r = httpx.post(f"{BASE}/v1/jobs", json={**CASES[name], "seed": 7}, timeout=30)
+    r = httpx.post(f"{BASE}/v1/jobs", json={**CASES[name], "model": "moss-tts-local-v1.5", "seed": 7}, timeout=30)
     r.raise_for_status()
     jobs[name] = r.json()["id"]
 pending, results = dict(jobs), {}

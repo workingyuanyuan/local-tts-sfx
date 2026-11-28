@@ -141,11 +141,14 @@ def main() -> int:
 
     if not args.no_switch:
         tts = health["default_model"]
+        # pass language only to a model that takes it (fish-drama3 rejects it)
+        takes_language = any(m["id"] == tts and "language" in m.get("options", []) for m in http.get("/v1/models").json())
+        lang = (lambda code: {"language": code}) if takes_language else (lambda code: {})
         print("== speech -> sound effects -> speech")
         for step, (kind, body) in enumerate((
-                ("tts", {"input": "切換測試：先說一句話。", "language": "zh"}),
+                ("tts", {"input": "切換測試：先說一句話。", **lang("zh")}),
                 ("sfx", {"prompt": "A glass bottle shatters on a tiled floor.", "seconds": 2, "seed": 3}),
-                ("tts", {"input": "Switching back to speech works.", "language": "en"}))):
+                ("tts", {"input": "Switching back to speech works.", **lang("en")}))):
             t = time.monotonic()
             if kind == "tts":
                 r = http.post("/v1/audio/speech", json=body, timeout=1800)

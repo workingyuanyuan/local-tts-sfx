@@ -80,7 +80,7 @@ async def run_case(c: TTSClient, name: str, out: Path, voice_name: str) -> dict:
     t = time.perf_counter()
     if name.endswith("_single"):
         for cid, text in CLIPS:
-            job = await c.submit(text, voice=voice, language="zh")
+            job = await c.submit(text, voice=voice, language="zh", model="moss-tts-local-v1.5")
             job = await c.wait(job["id"], Deadline(None))
             if job["status"] != "succeeded":
                 raise SystemExit(f"{name} {cid}: {job.get('error')}")
@@ -89,7 +89,7 @@ async def run_case(c: TTSClient, name: str, out: Path, voice_name: str) -> dict:
             retries += r["retries"]
             parts.append(await audio(c, job["id"]))
     else:
-        job = await c.submit(None, clips=CLIPS, voice=voice, language="zh")
+        job = await c.submit(None, clips=CLIPS, voice=voice, language="zh", model="moss-tts-local-v1.5")
         job = await c.wait(job["id"], Deadline(None))
         if job["status"] != "succeeded":
             raise SystemExit(f"{name}: {job.get('error')}")
@@ -124,7 +124,7 @@ async def main() -> None:
         h = await c.health()
         if h["running_job"] or h["queue_length"]:
             raise SystemExit("the service is busy; run this when it is idle")
-        warm = await c.submit("暖機。", language="zh")  # load + warm-up, not timed
+        warm = await c.submit("暖機。", language="zh", model="moss-tts-local-v1.5")  # load + warm-up, not timed
         await c.wait(warm["id"], Deadline(None))
         with (out / "results.jsonl").open("a", encoding="utf-8") as log:
             for name in args.cases.split(","):

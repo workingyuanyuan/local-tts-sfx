@@ -28,13 +28,13 @@ async def run(log: list) -> int:
     async with mcp.Client(SERVER) as c:
         tools = [t.name for t in (await c.list_tools()).tools]
         log.append({"tools": tools})
-        r = await c.call_tool("generate_speech", {"text": "透過 MCP 生成的短旁白。", "language": "zh",
+        r = await c.call_tool("generate_speech", {"text": "透過 MCP 生成的短旁白。", "language": "zh", "model": "moss-tts-local-v1.5",
                                                   "output_path": f"{OUT}/mcp_short.wav"})
         log.append({"call": "generate_speech(short)", "is_error": r.is_error, "result": r.structured_content})
         assert not r.is_error and r.structured_content["status"] == "completed", r.content
         text = open("tests/data/long_en.txt").read()
         t0 = time.monotonic()
-        r = await c.call_tool("generate_speech", {"text": text, "language": "en", "voice": "demo_en",
+        r = await c.call_tool("generate_speech", {"text": text, "language": "en", "model": "moss-tts-local-v1.5", "voice": "demo_en",
                                                   "output_path": f"{OUT}/mcp_long.mp3", "wait_seconds": 20})
         res = r.structured_content
         log.append({"call": "generate_speech(long, wait 20)", "elapsed": round(time.monotonic() - t0, 1), "result": res})

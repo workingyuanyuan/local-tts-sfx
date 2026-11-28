@@ -156,7 +156,7 @@ def test_register_replace_and_remove_a_voice(client, user_voices):
     assert body["seconds"] == 4.0
     voices = {v["name"]: v for v in client.get("/v1/voices").json()["data"]}
     assert voices["narrator"] == {"name": "narrator", "description": "旁白", "language": "zh",
-                                  "models": ["moss-tts-local-v1.5"], "source": "user"}
+                                  "models": ["moss-tts-local-v1.5"], "transcript": None, "source": "user"}
     first = sorted(p.name for p in user_voices.glob("narrator-*.wav"))
     assert len(first) == 1
 
@@ -223,7 +223,7 @@ def test_mcp_tools_and_cli_for_voices_jobs_and_unload(tts, tmp_path, capsys):
     assert r.is_error and error_of(r)["code"] == "invalid_path"
     voices = call("list_voices").structured_content["result"]
     assert {"name": "mcp_voice", "description": "d", "language": "zh", "models": ["moss-tts-local-v1.5"],
-            "source": "user"} in voices
+            "transcript": None, "source": "user"} in voices
 
     GATE.set()
     out = tmp_path / "v.wav"

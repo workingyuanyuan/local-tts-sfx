@@ -98,6 +98,9 @@ class Registry:
     voice_error: Optional[str] = None
     # Used when a sound-effect request names no model (None: no sound-effect model is configured).
     default_sfx: Optional[str] = None
+    # LOCAL_TTS_BATCH_SIZE: replaces batch_size of the speech models whose adapter can batch (the model
+    # manager applies it, since only the adapter knows; others keep batch_size from models.yaml).
+    batch_size_override: Optional[int] = None
     _stamp: Any = field(default=None, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
@@ -156,7 +159,9 @@ class Registry:
             raise TTSError("unknown_voice", f"Unknown voice '{name}'.", 404, available=compatible, **extra)
         voice = voices[name]
         if model_id not in voice.models:
-            raise TTSError("incompatible_voice", f"Voice '{name}' does not support model '{model_id}'.",
+            hint = (" The model needs the recording's transcript: register the voice again with transcript"
+                    " (replace=true)." if needs_transcript(self.models[model_id]) and not voice.transcript else "")
+            raise TTSError("incompatible_voice", f"Voice '{name}' does not support model '{model_id}'.{hint}",
                            400, available=compatible)
         return voice
 
@@ -216,8 +221,9 @@ def load_registry() -> Registry:
         if kind not in MODEL_KINDS:
             raise ValueError(f"model '{model_id}': kind must be one of {', '.join(MODEL_KINDS)}, got {kind!r}")
         if kind == "tts":
-            m["batch_size"] = (_batch_size(model_id, override, "LOCAL_TTS_BATCH_SIZE") if override is not None
-                               else _batch_size(model_id, m.get("batch_size", 1), "models.yaml"))
+            m["batch_size"] = _batch_size(model_id, m.get("batch_size", 1), "models.yaml")
+            if not isinstance(m.get("voice_needs_transcript", False), bool):
+                raise ValueError(f"model '{model_id}': voice_needs_transcript must be true or false")
         else:
             if "batch_size" in m:
                 raise ValueError(f"model '{model_id}': batch_size applies to speech models only")
@@ -236,7 +242,9 @@ def load_registry() -> Registry:
     if default_sfx is not None and (default_sfx not in models or models[default_sfx].kind != "sfx"):
         raise ValueError(f"models.yaml default_sfx '{default_sfx}' is not a registered sound-effect model")
 
-    registry = Registry(default_model=default, models=models, voices={}, default_sfx=default_sfx)
+    registry = Registry(default_model=default, models=models, voices={}, default_sfx=default_sfx,
+                        batch_size_override=None if override is None
+                        else _batch_size("(all)", override, "LOCAL_TTS_BATCH_SIZE"))
     # At startup a broken voices file is fatal (as before); later changes are reloaded leniently.
     registry.voices, registry.voice_sources = load_voices(models)
     registry._stamp = _voice_stamp()
@@ -293,5 +301,18 @@ def _voice_entry(name: str, v: Any, base: Path, models: dict[str, ModelEntry], p
     unknown = set(v.get("models", [])) - {m for m, e in models.items() if e.kind == "tts"}
     if unknown:
         raise ValueError(f"voice '{name}': unknown (or not speech) models {sorted(unknown)}")
+    transcript = v.get("transcript")
+    if transcript is not None and not isinstance(transcript, str):
+        raise ValueError(f"{path}: voice '{name}': transcript must be text")
+    transcript = (transcript or "").strip() or None
+    need = sorted(m for m in v.get("models", []) if needs_transcript(models[m]))
+    if need and transcript is None:
+        raise ValueError(f"{path}: voice '{name}' lists {', '.join(need)}, which clone(s) a voice only with a "
+                         "transcript of the recording; add `transcript:` (exactly what is said) or remove the model")
     return VoiceEntry(name=name, description=v.get("description", ""), language=v.get("language"),
-                      reference_audio=ref, models=list(v.get("models", [])), transcript=v.get("transcript"))
+                      reference_audio=ref, models=list(v.get("models", [])), transcript=transcript)
+
+
+def needs_transcript(model: ModelEntry) -> bool:
+    """Whether cloning a voice with this model needs the words of the reference recording."""
+    return bool(model.options.get("voice_needs_transcript", False))

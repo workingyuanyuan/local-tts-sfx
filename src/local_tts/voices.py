@@ -25,6 +25,7 @@ NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 MIN_SECONDS = 3.0  # engine.MIN_REFERENCE_SECONDS: shorter references are not used for consistency either
 MAX_SECONDS = 30.0  # a guard on prompt length / memory, not a measured model limit
 MAX_UPLOAD_BYTES = 16 * 2**20
+MAX_TRANSCRIPT_CHARS = 1000
 HEADER = ("# Voices registered with register_voice / `tts add-voice` (local-tts). reference_audio paths are\n"
           "# relative to this directory. Edits are picked up without restarting the service.\n")
 
@@ -111,7 +112,7 @@ def _drop_file(directory: Path, filename: Optional[str], voices: dict[str, Any],
 
 def register(registry: Registry, name: str, data: bytes, *, description: str, language: Optional[str],
              models: list[str], replace: bool, guard: ContextManager,
-             in_use: Callable[[Path], bool]) -> dict[str, Any]:
+             in_use: Callable[[Path], bool], transcript: Optional[str] = None) -> dict[str, Any]:
     _check_name(name)
     registry.refresh_voices()
     if registry.voice_sources.get(name) == "builtin":
@@ -135,6 +136,8 @@ def register(registry: Registry, name: str, data: bytes, *, description: str, la
         if language:
             entry["language"] = language
         entry["reference_audio"] = filename
+        if transcript:
+            entry["transcript"] = transcript
         entry["models"] = list(models)
         voices[name] = entry
         _write_user(yaml_path, voices)
@@ -143,7 +146,7 @@ def register(registry: Registry, name: str, data: bytes, *, description: str, la
             _drop_file(directory, old_file, voices, guard, in_use)
     registry.refresh_voices()
     return {"name": name, "description": description, "language": language, "models": list(models),
-            "seconds": round(audio.shape[0] / sr, 2), "sample_rate": sr, "channels": int(audio.shape[1]),
+            "transcript": transcript, "seconds": round(audio.shape[0] / sr, 2), "sample_rate": sr, "channels": int(audio.shape[1]),
             "replaced": old is not None}
 
 

@@ -46,8 +46,9 @@ DEFAULT_WAIT = _default_wait()
 
 INSTRUCTIONS = """Local GPU speech and sound effects: use it whenever a task needs spoken audio (narration,
 voice-over, reading aloud) or non-speech sound (effects, foley, ambience; not music). Absolute paths in the project.
-- Speech: pass language. Several clips (one per slide or scene): one generate_speech_clips call. Separate calls
-  without a voice sound like different speakers: pass the same voice (list_voices) to calls that must sound alike.
+- Speech: pass language if the model's options (list_models) include it. Several clips (one per slide or
+  scene): one generate_speech_clips call. Separate calls without a voice sound like different speakers:
+  pass the same voice (list_voices) to calls that must sound alike.
 - Sound effects: all of a task in one generate_sound_effect_clips call, seconds <= 30 each; speech first or last.
 - "pending": call next.tool with exactly next.arguments until done; never resubmit pending text
   (list_speech_jobs finds a lost job_id). An error with a job_id: follow its "recovery".
@@ -482,7 +483,8 @@ async def generate_speech(
         output_path: Absolute path of the file to write (.wav, .flac or .mp3), normally inside the
             task's project directory. Windows paths (C:\\...) are accepted. Default:
             ~/.local/share/local-tts/output/<timestamp>.wav
-        language: Language code or name, e.g. "zh", "en", "ja" (recommended when known).
+        language: Language code or name, e.g. "zh", "en", "ja" (recommended when known), for models whose
+            options include it; fish-drama3 detects the language itself and rejects it.
         voice: Voice name from list_voices to clone. Omit for the model's default voice.
         model: Model id from list_models. Omit for the default model.
         format: wav | flac | mp3. Inferred from the output_path extension when omitted.
@@ -748,6 +750,7 @@ async def register_voice(
     language: Optional[str] = None,
     models: Optional[list[str]] = None,
     replace: bool = False,
+    transcript: Optional[str] = None,
 ) -> dict[str, Any]:
     """Register a voice from a recording so generate_speech(voice=name) can clone it (no restart needed).
     Only register a real person's voice (the user's own recording, a colleague's) when the user has
@@ -759,12 +762,15 @@ async def register_voice(
         reference_audio_path: Absolute path of the recording (WAV or FLAC, 3-30 s, one speaker).
         description: What the voice sounds like (shown by list_voices).
         language: The recording's language, e.g. "zh", "en".
-        models: Model ids the voice is for. Default: every model that can clone.
+        models: Model ids the voice is for. Default: every model that can clone it ("skipped_models" in the
+            result says which were left out and why).
         replace: Replace a voice you registered earlier with this name (shipped voices cannot be replaced).
+        transcript: Exactly what is said in the recording (max 1000 characters). Models with
+            voice_needs_transcript (list_models), e.g. fish-drama3, clone only with it.
     """
     async def call() -> dict[str, Any]:
         return await client.register_voice(name, reference_audio_path, description=description, language=language,
-                                           models=models, replace=replace)
+                                           models=models, replace=replace, transcript=transcript)
     return await _run(call)
 
 
@@ -772,15 +778,18 @@ async def register_voice(
 async def list_models() -> list[dict[str, Any]]:
     """List models: id, kind ("tts" speech or "sfx" sound effects), whether it is the default of its kind,
     whether it is loaded, supported languages, capabilities (clone, pause_marker, pinyin, ...) and accepted
-    options; sound-effect models also give "sfx" (seconds range, sample rate, worker installed, compile)."""
+    options (pass only these, e.g. language only where listed); speech models give sample_rate and
+    voice_needs_transcript, models run by an external runtime "runtime" (installed, weights); sound-effect
+    models give "sfx" (seconds range, sample rate, worker installed, compile)."""
     models = await _run(client.models)
-    keys = ("id", "kind", "description", "default", "loaded", "languages", "capabilities", "options", "sfx")
+    keys = ("id", "kind", "description", "default", "loaded", "languages", "capabilities", "options",
+            "sample_rate", "voice_needs_transcript", "runtime", "sfx")
     return [{k: m[k] for k in keys if k in m} for m in models]
 
 
 @server.tool(annotations=READS)
 async def list_voices(model: Optional[str] = None) -> list[dict[str, Any]]:
-    """List voices that can be cloned: name, description, language, compatible models and source
+    """List voices that can be cloned: name, description, language, compatible models, transcript and source
     ("builtin", shipped with local-tts, or "user", added with register_voice).
     Pass model to only list voices compatible with it."""
     return await _run(client.voices, model)

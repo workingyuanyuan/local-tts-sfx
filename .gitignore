@@ -12,3 +12,6 @@ outputs/
 .idea/
 *.swp
 .DS_Store
+
+# Fish Audio Drama 3 runtime (audio.cpp server, installed by scripts/install_fish_drama3.sh)
+workers/fish-drama3/runtime/

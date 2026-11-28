@@ -10,6 +10,7 @@ from local_tts.server import scheduler as scheduler_module
 from tests.fakes import (GATE, MODEL_EVENTS, SFX_CALLS, SFX_FAIL_LOAD, SFX_FAIL_RELEASE, SFX_GATE, SFX_HOLD,
                          wait_sfx_started)
 from tests.test_server import wait_status
+from tests import fakes
 
 SFX = "moss-sfx-v2.0"
 TTS = "moss-tts-local-v1.5"
@@ -153,7 +154,7 @@ def test_wrong_model_kind_both_ways(client):
     for path, body in (("/v1/jobs", {"input": "你好。", "model": SFX}),
                        ("/v1/audio/speech", {"input": "你好。", "model": SFX})):
         e = err(client.post(path, json=body))
-        assert e["code"] == "wrong_model_kind" and e["model_kind"] == "sfx" and e["available"] == [TTS]
+        assert e["code"] == "wrong_model_kind" and e["model_kind"] == "sfx" and e["available"] == ["fish-drama3", TTS]
     e = err(sfx(client, {"prompt": "x", "seconds": 1, "model": "nope"}), 404)
     assert e["code"] == "unknown_model" and e["available"] == [SFX]
     assert MODEL_EVENTS == []  # nothing was loaded for any of them
@@ -278,7 +279,7 @@ def test_health_and_models_describe_the_sound_effect_model(client):
 # --- config ----------------------------------------------------------------------------------------------
 
 def test_model_kinds_and_compile_override(monkeypatch, tmp_path):
-    (tmp_path / "models.yaml").write_text((config_module.CONFIG_DIR / "models.yaml").read_text())
+    (tmp_path / "models.yaml").write_text(fakes.models_yaml())
     (tmp_path / "voices.yaml").write_text("voices: {}\n")
     monkeypatch.setattr(config_module, "CONFIG_DIR", tmp_path)
     monkeypatch.delenv("LOCAL_TTS_SFX_COMPILE", raising=False)
@@ -286,7 +287,7 @@ def test_model_kinds_and_compile_override(monkeypatch, tmp_path):
     reg = config_module.load_registry()
     assert reg.models[SFX].kind == "sfx" and reg.models[TTS].kind == "tts" and reg.default_sfx == SFX
     assert reg.models[SFX].options["compile"] is True and "batch_size" not in reg.models[SFX].options
-    assert reg.models[TTS].options["batch_size"] == 4
+    assert reg.batch_size_override == 4  # applied by the model manager to speech models that can batch
     for raw, value in (("0", False), ("false", False), ("1", True), ("yes", True)):
         monkeypatch.setenv("LOCAL_TTS_SFX_COMPILE", raw)
         assert config_module.load_registry().models[SFX].options["compile"] is value
@@ -294,7 +295,7 @@ def test_model_kinds_and_compile_override(monkeypatch, tmp_path):
     with pytest.raises(ValueError, match="compile"):
         config_module.load_registry()
     monkeypatch.delenv("LOCAL_TTS_SFX_COMPILE")
-    text = (config_module.CONFIG_DIR / "models.yaml").read_text()
+    text = fakes.models_yaml()
     for bad, match in ((text.replace("default_sfx: moss-sfx-v2.0", f"default_sfx: {TTS}"), "default_sfx"),
                        (text.replace("default: moss-tts-local-v1.5", f"default: {SFX}"), "default"),
                        (text.replace("kind: sfx", "kind: music"), "kind")):

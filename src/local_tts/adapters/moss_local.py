@@ -35,8 +35,10 @@ class MossLocalAdapter(Adapter):
     languages = LANGUAGES
     capabilities = {"clone": True, "pause_marker": True, "pinyin": True, "continuation": False}
     frames_per_second = 12.5
+    sample_rate = 48000  # the codec's rate (checked against the processor at generation time)
     supported_options = {"language", "seed"}
     supports_batch = True
+    uses_torch = True
 
     def __init__(self, entry):
         super().__init__(entry)
