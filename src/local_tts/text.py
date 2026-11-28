@@ -4,13 +4,17 @@
 - Sentences are packed greedily into segments up to `max_seconds` of estimated speech.
 - A `[pause Xs]` marker at a segment edge is removed from the text and returned as explicit
   silence, so edge-silence trimming cannot swallow it.
+- With `pause_boundaries` (models that do not honour a pause inside the text), every `[pause Xs]`
+  ends a segment: its silence is exact and replaces the ordinary gap between the two segments.
 """
 import re
 from dataclasses import dataclass
 
 MARKER_RE = re.compile(r"\[[^\[\]\n]*\]")
-PAUSE_RE = re.compile(r"\[pause\s+(\d+(?:\.\d+)?)\s*s\]", re.IGNORECASE)
-EDGE_PAUSES_RE = re.compile(r"^((?:\s*\[pause\s+\d+(?:\.\d+)?\s*s\])*)(.*?)((?:\[pause\s+\d+(?:\.\d+)?\s*s\]\s*)*)$",
+# A pause marker is on one line (as every [...] marker: MARKER_RE), so paragraph splitting never cuts one.
+PAUSE_RE = re.compile(r"\[pause[^\S\n]+(\d+(?:\.\d+)?)[^\S\n]*s\]", re.IGNORECASE)
+EDGE_PAUSES_RE = re.compile(r"^((?:\s*\[pause[^\S\n]+\d+(?:\.\d+)?[^\S\n]*s\])*)(.*?)"
+                            r"((?:\[pause[^\S\n]+\d+(?:\.\d+)?[^\S\n]*s\]\s*)*)$",
                             re.IGNORECASE | re.DOTALL)
 CJK_RE = re.compile(r"[぀-ヿ㐀-䶿一-鿿豈-﫿가-힯]")
 WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
@@ -55,6 +59,9 @@ class Segment:
     lead_silence: float = 0.0   # from [pause] markers at the segment start
     trail_silence: float = 0.0  # from [pause] markers at the segment end
     paragraph_end: bool = False
+    # The segment was cut at a [pause] marker (pause_boundaries): its trail_silence alone separates it
+    # from the next segment, without the ordinary gap.
+    pause_after: bool = False
 
 
 def _tokens(text: str):
@@ -188,6 +195,7 @@ def _fold_pause_only(segments: list[Segment]) -> list[Segment]:
         elif out:
             out[-1].trail_silence += silence
             out[-1].paragraph_end = out[-1].paragraph_end or seg.paragraph_end
+            out[-1].pause_after = (out[-1].pause_after or seg.pause_after) and not out[-1].paragraph_end
         else:
             carry += silence
     if carry and out:
@@ -195,14 +203,34 @@ def _fold_pause_only(segments: list[Segment]) -> list[Segment]:
     return out
 
 
-def split_text(text: str, max_seconds: float) -> list[Segment]:
+def _pause_pieces(paragraph: str) -> list[str]:
+    """The paragraph cut after every [pause Xs] marker (the marker stays at the end of its piece)."""
+    pieces, pos = [], 0
+    for m in PAUSE_RE.finditer(paragraph):
+        pieces.append(paragraph[pos:m.end()])
+        pos = m.end()
+    rest = paragraph[pos:]
+    if rest.strip() or not pieces:
+        pieces.append(rest)
+    else:
+        pieces[-1] += rest
+    return pieces
+
+
+def split_text(text: str, max_seconds: float, pause_boundaries: bool = False) -> list[Segment]:
     text = text.replace("\r\n", "\n").strip()
     paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
     segments: list[Segment] = []
     for p in paragraphs:
-        packed = _pack(_sentences(p, max_seconds), max_seconds)
-        for i, chunk in enumerate(packed):
-            segments.append(_make_segment(chunk, paragraph_end=i == len(packed) - 1))
+        pieces = _pause_pieces(p) if pause_boundaries else [p]
+        for k, piece in enumerate(pieces):
+            last_piece = k == len(pieces) - 1
+            packed = _pack(_sentences(piece, max_seconds), max_seconds)
+            for i, chunk in enumerate(packed):
+                end = i == len(packed) - 1
+                seg = _make_segment(chunk, paragraph_end=end and last_piece)
+                seg.pause_after = end and not last_piece
+                segments.append(seg)
     return _fold_pause_only(segments)
 
 

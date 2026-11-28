@@ -1,0 +1,22 @@
+# CUDA 12 runtime libraries for the audio.cpp server that runs Fish Audio Drama 3 (kind: tts). The
+# prebuilt Linux release of audio.cpp links against CUDA 12.8 but does not ship these libraries, and
+# the service's own torch is a different CUDA major version, so they get their own environment:
+#   scripts/install_fish_drama3.sh   (uv sync --frozen --project workers/fish-drama3 + the audio.cpp binary)
+# No Python code runs from here: the service starts runtime/audiocpp_server with LD_LIBRARY_PATH
+# pointing at these wheels' lib directories.
+[project]
+name = "local-tts-fish-drama3-runtime"
+version = "0.1.0"
+description = "CUDA 12 runtime libraries for the audio.cpp server used by local-tts (Fish Audio Drama 3)"
+requires-python = "==3.12.*"
+dependencies = [
+  "nvidia-cuda-runtime-cu12==12.8.90",
+  "nvidia-cublas-cu12==12.8.4.1",
+  "nvidia-cufft-cu12==11.3.3.83",
+  "nvidia-nccl-cu12==2.27.5",
+  "nvidia-nvjitlink-cu12==12.8.93",
+]
+
+[tool.uv]
+package = false
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]

@@ -31,7 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from local_tts.audio import FORMATS
 from local_tts import voices as voice_store
-from local_tts.config import load_registry, load_server_config
+from local_tts.config import load_registry, load_server_config, needs_transcript
 from local_tts.engine import ModelManager, SynthesisRequest
 from local_tts.errors import TTSError
 from local_tts.sfx import EffectClip, SoundEffectRequest
@@ -188,6 +188,11 @@ def build_app() -> FastAPI:
             info["sfx"] = adapter.status()
         else:
             info["batch_size"] = int(entry.options.get("batch_size", 1))
+            info["sample_rate"] = getattr(adapter, "sample_rate", None)
+            info["voice_needs_transcript"] = needs_transcript(entry)
+            status = adapter.status()
+            if status:  # a model run by an external runtime: installed, weights, process, settings
+                info["runtime"] = status
         return info
 
     def to_request(body: SpeechRequest) -> SynthesisRequest:
@@ -233,7 +238,11 @@ def build_app() -> FastAPI:
             raise TTSError("invalid_pause", f"[pause] markers must each be <= {MAX_PAUSE_SECONDS:.0f}s and "
                            f"total <= {MAX_TOTAL_PAUSE_SECONDS:.0f}s.", 400,
                            max_pause_seconds=MAX_PAUSE_SECONDS, max_total_pause_seconds=MAX_TOTAL_PAUSE_SECONDS)
+        for t in texts:
+            adapter.check_text(t)
         language = adapter.normalize_language(body.language)
+        if not adapter.installed():  # fail now rather than when the job reaches the model
+            raise adapter.install_error()
         return SynthesisRequest(model=entry, voice=voice, text="\n\n".join(texts), response_format=body.response_format,
                                 language=language, seed=body.seed,
                                 clips=None if clips is None else [(c.id, c.input) for c in clips])
@@ -368,6 +377,9 @@ def build_app() -> FastAPI:
             # Sound-effect models: worker environment installed, weights cached, compile state, worker pid.
             "sfx": {m: {"loaded": manager.loaded_model == m, **manager.adapter(m).status()}
                     for m in registry.models_of("sfx")},
+            # Speech models run by an external runtime (e.g. audio.cpp): installed, weights, process.
+            "runtimes": {m: {"loaded": manager.loaded_model == m, **st} for m in registry.models_of("tts")
+                         if (st := manager.adapter(m).status())},
             "gpu": _gpu_memory(),
         }
 
@@ -390,32 +402,67 @@ def build_app() -> FastAPI:
         registry.refresh_voices()
         return {"object": "list", "data": [
             {"name": v.name, "description": v.description, "language": v.language, "models": v.models,
-             "source": registry.voice_sources.get(v.name, "builtin")}
+             "transcript": v.transcript, "source": registry.voice_sources.get(v.name, "builtin")}
             for v in registry.voices.values() if model is None or model in v.models
         ]}
 
-    def clone_models(models: Optional[list[str]]) -> list[str]:
-        if not models:
-            return [m for m in registry.models if manager.adapter(m).capabilities.get("clone")]
-        for m in models:
+    def clone_models(models: Optional[list[str]], language: Optional[str],
+                     transcript: Optional[str]) -> tuple[list[str], Optional[str], list[dict]]:
+        """(target models, normalized language, skipped models with the reason). Without `models`, every
+        model that can clone this voice: models needing a transcript are skipped when none is given, and
+        models without the voice's language are skipped. Named models must all fit, else an error."""
+        explicit = bool(models)
+        candidates = list(dict.fromkeys(models)) if explicit else [  # models.yaml order
+            m for m, e in registry.models.items() if e.kind == "tts" and manager.adapter(m).capabilities.get("clone")]
+        targets, skipped, lang, lang_error = [], [], None, None
+        for m in candidates:
             registry.resolve_model(m)
-            if not manager.adapter(m).capabilities.get("clone"):
+            adapter = manager.adapter(m)
+            if not adapter.capabilities.get("clone"):
                 raise TTSError("incompatible_voice", f"Model '{m}' cannot clone voices.", 400, model=m)
-        return list(dict.fromkeys(models))
+            if transcript is None and needs_transcript(registry.models[m]):
+                if explicit:
+                    raise TTSError("transcript_required", f"Model '{m}' clones a voice only with a transcript of the "
+                                   "recording: pass transcript (exactly what is said in it).", 400, model=m)
+                skipped.append({"model": m, "reason": "needs a transcript of the recording (pass transcript)"})
+                continue
+            if language:
+                try:
+                    code = adapter.normalize_language(language)
+                except TTSError as e:
+                    if explicit:
+                        raise
+                    lang_error = lang_error or e
+                    skipped.append({"model": m, "reason": f"does not support language '{language}'"})
+                    continue
+                lang = lang or code
+            targets.append(m)
+        if not targets:
+            if lang_error is not None:
+                raise TTSError(lang_error.code, lang_error.message, lang_error.http_status,
+                               **lang_error.details, skipped_models=skipped)
+            raise TTSError("incompatible_voice", "No registered model can clone this voice.", 400,
+                           skipped_models=skipped)
+        return targets, lang, skipped
 
     @app.put("/v1/voices/{name}")
     async def register_voice(name: str, request: Request, description: str = "", language: Optional[str] = None,
-                             models: Optional[list[str]] = Query(None), replace: bool = False):
+                             models: Optional[list[str]] = Query(None), replace: bool = False,
+                             transcript: Optional[str] = None):
         # Body: the reference recording itself (WAV/FLAC bytes, 3-30 s); metadata in the query string.
-        strict_query(request, ("description", "language", "models", "replace"))
-        targets = clone_models(models)
-        if not targets:
-            raise TTSError("incompatible_voice", "No registered model can clone voices.", 400)
-        lang = manager.adapter(targets[0]).normalize_language(language) if language else None
+        strict_query(request, ("description", "language", "models", "replace", "transcript"))
+        if transcript is not None:
+            transcript = transcript.strip()
+            if not transcript or len(transcript) > voice_store.MAX_TRANSCRIPT_CHARS:
+                raise TTSError("invalid_transcript", f"transcript must be 1-{voice_store.MAX_TRANSCRIPT_CHARS} "
+                               "characters: exactly what is said in the recording.", 400,
+                               max_chars=voice_store.MAX_TRANSCRIPT_CHARS)
+        targets, lang, skipped = clone_models(models, language, transcript)
         data = await request.body()
         result = await asyncio.to_thread(voice_store.register, registry, name, data, description=description,
                                          language=lang, models=targets, replace=replace, guard=voice_guard,
-                                         in_use=scheduler.voice_in_use)
+                                         in_use=scheduler.voice_in_use, transcript=transcript)
+        result["skipped_models"] = skipped
         return JSONResponse(result, status_code=200 if result["replaced"] else 201)
 
     @app.delete("/v1/voices/{name}")

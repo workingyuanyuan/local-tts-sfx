@@ -1,6 +1,6 @@
 # Model registry. `default` is used when a speech request does not name a model, `default_sfx` when a
 # sound-effect request (POST /v1/sfx/jobs) does not. `kind` is tts (speech, the default) or sfx.
-default: moss-tts-local-v1.5
+default: fish-drama3
 default_sfx: moss-sfx-v2.0
 
 models:
@@ -54,4 +54,43 @@ models:
     # A worker that does not report ready (load + compile warm-up) or answer one clip within these
     # many seconds is treated as hung: it is killed and the job fails.
     load_timeout_seconds: 1800
+    generate_timeout_seconds: 600
+
+  fish-drama3:
+    adapter: fish_drama3
+    description: Fish Audio Drama 3（35B MoE、每 token 3B 啟用，Q4_K_S GGUF，audio.cpp 執行，44.1 kHz 單聲道；Fish Audio Community License，商用有限制）
+    # Weights in the HF cache (about 25 GB). Download:
+    #   uvx --from huggingface_hub hf download Jmica/Drama-3-GGUF drama-3-backbone-8bit-experts-Q4_K_S.gguf --revision <revision>
+    repo: Jmica/Drama-3-GGUF
+    revision: 060acc8e5d9e5d16baf647c775dfe1a1438f5f35
+    file: drama-3-backbone-8bit-experts-Q4_K_S.gguf
+    sha256: 4ffc1028e0133497a551c5661a6b709639c4ac0da38b8d421ee51f52ab4b0574
+    # The model runs in audio.cpp's server (prebuilt Linux CUDA 12.8 release), started as a child process,
+    # with the CUDA 12 libraries of the uv-locked environment <runtime>/.venv. Install both with
+    # scripts/install_fish_drama3.sh (the server goes to <runtime>/runtime/, not tracked).
+    runtime: workers/fish-drama3
+    audiocpp:
+      version: v0.9.6
+      url: https://github.com/0xShug0/audio.cpp/releases/download/v0.9.6/audio-v0.9.6-bin-ubuntu-x64-cuda12.8-colab.tar.gz
+      sha256: 0cd6629b4e328a21bcf4a2359fe7ed615e1dc562073d01c8723c45cb7b724ffe
+      server_sha256: 03194177a8a7814add8ca011adb3cca94f8ed65644d046160780d8473aea3b05
+    # Cloning needs the words of the reference recording (register_voice transcript).
+    voice_needs_transcript: true
+    # MoE expert layers (of 40) kept and computed on the CPU. Measured on a 24 GB GPU: 40 -> ~11 GB of GPU
+    # memory, RTF ~0.63; 24 -> ~18 GB, RTF 0.51; 12 -> ~23 GB, RTF 0.43. The experts on the CPU need
+    # about 17 GB of RAM at 40. Override per machine with LOCAL_TTS_DRAMA3_CPU_EXPERT_LAYERS (0-40).
+    cpu_expert_layers: 40
+    # Tokens of text + reference + generated audio per request (fits a 30 s reference and a 30 s segment).
+    context_length: 4096
+    threads: auto   # CPU threads: the number of CPUs, at most 16
+    # Hard upper bound on frames per segment (21.5 frames/s, ~95 s).
+    max_new_tokens: 2048
+    # Upstream sampling defaults.
+    sampling:
+      temperature: 1.0
+      top_p: 0.9
+      top_k: 4097
+    # Loading includes a CUDA kernel compile on the very first run (~45 s); reading 25 GB from a cold
+    # disk can take minutes. A segment that takes longer than generate_timeout_seconds is treated as hung.
+    load_timeout_seconds: 600
     generate_timeout_seconds: 600

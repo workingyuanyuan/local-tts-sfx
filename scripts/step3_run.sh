@@ -1,5 +1,5 @@
 #!/bin/bash
-# Step-3 verification against the running service: tts CLI + tts-mcp over stdio.
+# Step-3 verification against the running service: tts CLI + tts-mcp over stdio, with MOSS-TTS named explicitly.
 # Every check asserts its outcome; raw output goes to <out_dir>.
 # Usage: scripts/step3_run.sh <out_dir> [--agents]
 #   --agents  also ask Claude Code and Codex (headless) to call the MCP tool; logs are kept.
@@ -11,6 +11,7 @@ AGENTS=${2:-}
 mkdir -p "$OUT"
 cd "$ROOT"
 TTS=.venv/bin/tts
+M=moss-tts-local-v1.5   # MOSS regression (48 kHz stereo, language); the default model fish-drama3 has scripts/drama3_run.sh
 FAIL=0
 check() {  # <name> <expected exit> <expected error code or -> -- command...
   local name=$1 want=$2 code=$3; shift 4
@@ -26,21 +27,21 @@ check() {  # <name> <expected exit> <expected error code or -> -- command...
 rm -f "$OUT"/*.wav "$OUT"/*.mp3 "$OUT"/*.flac "$OUT"/agent_* "$OUT"/mcp_stdio.json
 
 check health 0 - -- $TTS health
-check say_voice_mp3 0 - -- $TTS say "這是命令列工具的實測，音檔會寫到指定的絕對路徑。" -l zh -v demo_zh_female -o "$OUT/cli_zh.mp3" --json -q
+check say_voice_mp3 0 - -- $TTS say "這是命令列工具的實測，音檔會寫到指定的絕對路徑。" -m "$M" -l zh -v demo_zh_female -o "$OUT/cli_zh.mp3" --json -q
 check exists_error 1 output_exists -- $TTS say "again" -o "$OUT/cli_zh.mp3"
-check overwrite_first 0 - -- $TTS say "覆寫前。" -l zh -o "$OUT/cli_overwrite.wav" -q
-check overwrite 0 - -- $TTS say "覆寫測試。" -l zh -o "$OUT/cli_overwrite.wav" --overwrite -q
+check overwrite_first 0 - -- $TTS say "覆寫前。" -m "$M" -l zh -o "$OUT/cli_overwrite.wav" -q
+check overwrite 0 - -- $TTS say "覆寫測試。" -m "$M" -l zh -o "$OUT/cli_overwrite.wav" --overwrite -q
 check relative_path 1 invalid_path -- $TTS say "relative" -o rel.wav
 check bad_ext 1 unsupported_format -- $TTS say "x" -o "$OUT/x.ogg"
 check unknown_voice 1 unknown_voice -- $TTS say "x" -v alloy -o "$OUT/never.wav"
 check unknown_model 1 unknown_model -- $TTS say "x" -m tts-1 -o "$OUT/never.wav"
-check stdin 0 - -- bash -c 'echo "Piped text works too." | "$0" say -l en -o "$1" -q --json' "$TTS" "$OUT/cli_stdin.flac"
-check no_wait 3 - -- $TTS say "先送出、稍後再取回音檔。" -l zh -o "$OUT/cli_later.wav" --no-wait --json
+check stdin 0 - -- bash -c 'echo "Piped text works too." | "$0" say -m "$2" -l en -o "$1" -q --json' "$TTS" "$OUT/cli_stdin.flac" "$M"
+check no_wait 3 - -- $TTS say "先送出、稍後再取回音檔。" -m "$M" -l zh -o "$OUT/cli_later.wav" --no-wait --json
 JOB=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['job_id'])" "$OUT/no_wait.out")
 check job_wait 0 - -- $TTS job "$JOB" --wait -o "$OUT/cli_later.wav" -q --json
 if [ -x /mnt/c/Windows/System32/cmd.exe ]; then
   WT=$(/mnt/c/Windows/System32/cmd.exe /c "echo %TEMP%" 2>/dev/null | tr -d '\r')
-  check windows_path 0 - -- $TTS say "Windows 路徑測試。" -l zh -o "$WT\\local-tts-step3.wav" -q --json
+  check windows_path 0 - -- $TTS say "Windows 路徑測試。" -m "$M" -l zh -o "$WT\\local-tts-step3.wav" -q --json
   python3 -c "import json,os,sys; os.remove(json.load(open(sys.argv[1]))['path'])" "$OUT/windows_path.out"
 fi
 
@@ -61,7 +62,7 @@ agent_result() {  # <name> <exit code> <tool-call evidence found 0/1>
 }
 if [ "$AGENTS" = --agents ]; then
   echo "== agents (headless, explicitly asked to use the tool)" | tee -a "$OUT/summary.txt"
-  ASK='Use the local-tts MCP tool generate_speech to speak the sentence "%s" (language %s) and write it to %s. Then reply with only the returned JSON.'
+  ASK='Use the local-tts MCP tool generate_speech to speak the sentence "%s" (model moss-tts-local-v1.5, language %s) and write it to %s. Then reply with only the returned JSON.'
   # stream-json keeps every event, including the tool_use and its tool_result.
   (cd "$OUT" && timeout 300 claude -p "$(printf "$ASK" "Claude Code 已經可以呼叫本地語音服務。" zh "$OUT/agent_claude.wav")" \
      --allowedTools mcp__local-tts__generate_speech --output-format stream-json --verbose \

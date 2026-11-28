@@ -337,7 +337,8 @@ class TTSClient:
         return (await self._request("POST", "/v1/models/unload", timeout=60.0)).json()
 
     async def register_voice(self, name: str, reference: str, *, description: str = "", language=None,
-                             models: Optional[list[str]] = None, replace: bool = False) -> dict:
+                             models: Optional[list[str]] = None, replace: bool = False,
+                             transcript: Optional[str] = None) -> dict:
         """Upload a reference recording (read here: the service never opens the caller's files)."""
         path = resolve_input_path(reference)
         if path.stat().st_size > MAX_VOICE_UPLOAD:
@@ -349,6 +350,8 @@ class TTSClient:
         params += [("models", m) for m in models or []]
         if replace:
             params.append(("replace", "true"))
+        if transcript is not None:
+            params.append(("transcript", transcript))
         r = await self._request("PUT", f"/v1/voices/{quote(name, safe='')}", timeout=DOWNLOAD_TIMEOUT,
                                 params=params, content=path.read_bytes(),
                                 headers={"Content-Type": "application/octet-stream"})

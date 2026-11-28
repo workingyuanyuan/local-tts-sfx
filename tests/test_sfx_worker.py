@@ -16,6 +16,7 @@ from local_tts.config import ModelEntry, Registry
 from local_tts.engine import ModelManager
 from local_tts.errors import TTSError
 from local_tts.sfx import EffectClip, SoundEffectRequest, generate_effects
+from tests import fakes
 
 FAKE_WORKER = Path(__file__).with_name("fake_sfx_worker.py")
 OPTIONS = {"repo": "Org/Model", "revision": "abc123", "max_seconds": 30, "sample_rate": 48000,
@@ -147,7 +148,7 @@ def test_missing_worker_environment_over_http(monkeypatch, tmp_path):
     from local_tts import config as config_module
     from local_tts.server import app as app_module
     monkeypatch.setitem(ADAPTERS, "moss_local", "tests.fakes:GatedAdapter")
-    text = (config_module.CONFIG_DIR / "models.yaml").read_text()
+    text = fakes.models_yaml()
     (tmp_path / "models.yaml").write_text(text.replace("worker: workers/moss-sfx", f"worker: {tmp_path / 'none'}"))
     (tmp_path / "voices.yaml").write_text("voices: {}\n")
     monkeypatch.setattr(config_module, "CONFIG_DIR", tmp_path)

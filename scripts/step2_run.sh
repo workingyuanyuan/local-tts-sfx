@@ -53,7 +53,7 @@ for _ in $(seq 1 180); do grep -q "unloaded moss" "$OUT/server.log" && break; sl
 grep -q "unloaded moss" "$OUT/server.log" || { echo "no idle unload"; exit 1; }
 curl -s $B/health > "$OUT/health_after_unload.json"
 CODE=$(curl -s -w '%{http_code}' -D "$OUT/after_unload.headers" -o "$OUT/after_unload.wav" $B/v1/audio/speech \
-  -H 'Content-Type: application/json' -d '{"input":"閒置卸載之後，再次請求仍然可以正常生成。","language":"zh","voice":"demo_zh_female"}')
+  -H 'Content-Type: application/json' -d '{"input":"閒置卸載之後，再次請求仍然可以正常生成。","language":"zh","model":"moss-tts-local-v1.5","voice":"demo_zh_female"}')
 [ "$CODE" = 200 ] || { echo "request after unload failed: HTTP $CODE"; exit 1; }
 curl -s $B/health > "$OUT/health_after_reload.json"
 stop_server
@@ -69,7 +69,7 @@ TRUNC_TEXT='第一段：本地語音合成服務會把長篇文字依照句子�
 .venv/bin/python - "$OUT" "$TRUNC_TEXT" <<'PY' || exit 1
 import json, sys, httpx
 out, text = sys.argv[1], sys.argv[2]
-r = httpx.post("http://127.0.0.1:8768/v1/audio/speech", json={"input": text, "language": "zh", "seed": 3}, timeout=900)
+r = httpx.post("http://127.0.0.1:8768/v1/audio/speech", json={"input": text, "language": "zh", "model": "moss-tts-local-v1.5", "seed": 3}, timeout=900)
 info = {"http": r.status_code, "headers": {k: v for k, v in r.headers.items() if k.startswith("x-tts")}}
 if r.status_code == 200:
     open(f"{out}/truncation_split.wav", "wb").write(r.content)

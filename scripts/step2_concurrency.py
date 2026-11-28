@@ -17,7 +17,7 @@ FORMATS = ["wav", "flac", "mp3"]
 
 
 def body(i):
-    b = {"input": f"這是第{i + 1}個同時送出的請求，用來測試佇列是否依序完成。", "language": "zh",
+    b = {"input": f"這是第{i + 1}個同時送出的請求，用來測試佇列是否依序完成。", "language": "zh", "model": "moss-tts-local-v1.5",
          "response_format": FORMATS[i % 3], "seed": i}
     if i % 2:
         b["voice"] = "demo_zh_female"

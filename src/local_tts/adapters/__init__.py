@@ -4,6 +4,7 @@ import importlib
 ADAPTERS = {
     "moss_local": "local_tts.adapters.moss_local:MossLocalAdapter",
     "moss_sfx": "local_tts.adapters.moss_sfx:MossSoundEffectAdapter",
+    "fish_drama3": "local_tts.adapters.fish_drama3:FishDrama3Adapter",
 }
 
 

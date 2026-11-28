@@ -41,12 +41,16 @@ class ModelManager:
         self.adapters: dict[str, ModelAdapter] = {
             m.id: adapter_class(m.adapter)(m) for m in registry.models.values()
         }
+        override = getattr(registry, "batch_size_override", None)
         for a in self.adapters.values():
             kind = getattr(a.entry, "kind", "tts")
             if (kind == "sfx") != isinstance(a, SoundEffectAdapter):
                 raise ValueError(f"model '{a.entry.id}': kind '{kind}' does not match adapter '{a.entry.adapter}'")
+            batches = getattr(a, "supports_batch", False)
+            if override is not None and kind == "tts" and batches:  # LOCAL_TTS_BATCH_SIZE
+                a.entry.options["batch_size"] = override
             size = int(a.entry.options.get("batch_size", 1))
-            if size > 1 and not a.supports_batch:
+            if size > 1 and not batches:
                 raise ValueError(f"model '{a.entry.id}': batch_size is {size}, but adapter '{a.entry.adapter}' "
                                  "cannot generate in batches; set batch_size: 1")
         self.current: Optional[ModelAdapter] = None
@@ -224,7 +228,19 @@ class _Synthesis:
         est = estimate_seconds(text)
         frames = math.ceil((est * 2.5 + 10) * self.adapter.frames_per_second)
         # At least 10 s, but never above the configured hard cap.
-        return min(int(self.adapter.entry.options.get("max_new_tokens", 4096)), max(125, frames))
+        floor = math.ceil(10 * self.adapter.frames_per_second)
+        return min(int(self.adapter.entry.options.get("max_new_tokens", 4096)), max(floor, frames))
+
+    def _between(self, prev: Segment) -> float:
+        """Silence after segment `prev` and before the next one (that one's lead silence excluded)."""
+        if prev.pause_after:  # cut at a [pause] marker: exactly the pause
+            return prev.trail_silence
+        gap = self.cfg.paragraph_gap_seconds if prev.paragraph_end else self.cfg.segment_gap_seconds
+        return prev.trail_silence + gap
+
+    def _split(self, text: str) -> list[Segment]:
+        return split_text(text, self.cfg.max_segment_seconds,
+                          pause_boundaries=not getattr(self.adapter, "inline_pause", True))
 
     def _silence(self, seconds: float) -> np.ndarray:
         return silence(self.channels, self.sample_rate, seconds)
@@ -284,9 +300,7 @@ class _Synthesis:
             slots = self._render(seg.text, index, depth, s, first)
             gap = seg.lead_silence
             if i > 0:
-                prev = segments[i - 1]
-                between = self.cfg.paragraph_gap_seconds if prev.paragraph_end else self.cfg.segment_gap_seconds
-                gap += prev.trail_silence + between
+                gap += self._between(segments[i - 1])
             if gap > 0:
                 out.append([self._silence(gap), None])
             out.extend(slots)
@@ -412,7 +426,7 @@ class _Synthesis:
     def run(self) -> SynthesisResult:
         if self.req.clips is not None:
             return self.run_clips()
-        segments = split_text(self.req.text, self.cfg.max_segment_seconds)
+        segments = self._split(self.req.text)
         if not segments:
             raise TTSError("empty_input", "Input contains no speakable text.", 400)
         self._set_reference()
@@ -432,7 +446,7 @@ class _Synthesis:
         flat: list[Segment] = []
         owner: list[tuple[int, int]] = []  # flat index -> (clip, segment index within the clip)
         for k, (cid, text) in enumerate(clips):
-            segs = split_text(text, self.cfg.max_segment_seconds)
+            segs = self._split(text)
             if not segs:
                 raise TTSError("empty_input", f"Clip '{cid}' contains no speakable text.", 400, clip=cid)
             per_clip.append(segs)
@@ -470,9 +484,7 @@ class _Synthesis:
                     segs = per_clip[k]
                     gap = seg.lead_silence
                     if j > 0:
-                        prev = segs[j - 1]
-                        between = self.cfg.paragraph_gap_seconds if prev.paragraph_end else self.cfg.segment_gap_seconds
-                        gap += prev.trail_silence + between
+                        gap += self._between(segs[j - 1])
                     if gap > 0:
                         out[k].append([self._silence(gap), None])
                     out[k].extend(slots)

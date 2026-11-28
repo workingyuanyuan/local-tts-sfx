@@ -1,6 +1,8 @@
 # local-tts
 
-讓 Claude Code、Codex 等 coding agent 用本機 GPU 自己生成旁白語音與音效的服務。語音模型：[MOSS-TTS-Local-Transformer-v1.5](https://huggingface.co/OpenMOSS-Team/MOSS-TTS-Local-Transformer-v1.5)；音效模型：[MOSS-SoundEffect v2.0](https://huggingface.co/OpenMOSS-Team/MOSS-SoundEffect-v2.0)（見「音效」）。
+讓 Claude Code、Codex 等 coding agent 用本機 GPU 自己生成旁白語音與音效的服務。語音模型：[Fish Audio Drama 3](https://huggingface.co/fishaudio/drama-3)（預設；GGUF 版 [Jmica/Drama-3-GGUF](https://huggingface.co/Jmica/Drama-3-GGUF)，由 [audio.cpp](https://github.com/0xShug0/audio.cpp) 執行；見「Fish Audio Drama 3」，商用有限制），以及 [MOSS-TTS-Local-Transformer-v1.5](https://huggingface.co/OpenMOSS-Team/MOSS-TTS-Local-Transformer-v1.5)（`moss-tts-local-v1.5`）；音效模型：[MOSS-SoundEffect v2.0](https://huggingface.co/OpenMOSS-Team/MOSS-SoundEffect-v2.0)（見「音效」）。
+
+**Built with Fish Audio.**
 
 ## 這是什麼？
 
@@ -24,12 +26,13 @@ Agent ──MCP stdio──▶ tts-mcp ─┐
       ──shell──────▶ tts CLI ─┤  HTTP
                               ▼
                     tts-server（常駐服務，單一 GPU worker＋有界佇列）
-                      ├─ 語音模型：同一程序內的 adapter
+                      ├─ 語音模型 Drama 3（預設）：audio.cpp 伺服器子程序（workers/fish-drama3，只聽 127.0.0.1）
+                      ├─ 語音模型 MOSS-TTS：同一程序內的 adapter
                       └─ 音效模型：獨立環境的 worker 子程序（workers/moss-sfx）
-                         兩者同一時間只會載入一個
+                         同一時間只會載入其中一個
 ```
 
-修改本 repo 時的規則見 [AGENTS.md](AGENTS.md)。開發過程的實測紀錄：[第 1 步](docs/step1-report.md)、[第 2 步](docs/step2-report.md)、[第 3 步](docs/step3-report.md)、[第 4 步](docs/step4-report.md)、[發布前稽核](docs/final-audit.md)。
+修改本 repo 時的規則見 [AGENTS.md](AGENTS.md)。開發過程的實測紀錄：[第 1 步](docs/step1-report.md)、[第 2 步](docs/step2-report.md)、[第 3 步](docs/step3-report.md)、[第 4 步](docs/step4-report.md)、[發布前稽核](docs/final-audit.md)、[Drama 3 接入與比較](docs/drama3-report.md)。
 
 ## 需求
 
@@ -40,6 +43,7 @@ Agent ──MCP stdio──▶ tts-mcp ─┐
 | 驅動 | 支援 CUDA 12.8 的 NVIDIA 驅動（Linux 570 以上）；PyTorch 自帶 CUDA runtime，不需另裝 CUDA Toolkit |
 | 磁碟 | 權重約 16.5 GiB（放在 `~/.cache/huggingface/`；實測模型 8.5 GiB、codec 8.0 GiB），`.venv` 約 7.3 GiB |
 | 工具 | `git`、`ffmpeg`（Ubuntu：`sudo apt-get install ffmpeg`）、[uv](https://docs.astral.sh/uv/) |
+| Drama 3（預設語音模型） | 權重約 22.9 GiB（24.6 GB）、執行環境約 1.9 GiB（`workers/fish-drama3/`：CUDA 12 函式庫 1.6 GiB 與 audio.cpp 伺服器 280 MiB）。預設把 40 層 MoE 專家全放在 CPU：顯存約多用 11 GiB，記憶體（RAM）約需 18 GiB 以上（實測伺服器常駐 17.7 GiB）。顯存較大時可用 `LOCAL_TTS_DRAMA3_CPU_EXPERT_LAYERS` 減少放在 CPU 的層數以加速（見「Fish Audio Drama 3」）。不需要 CUDA Toolkit 或 nvcc |
 | 音效（選用） | 另需權重約 11 GiB 與 worker 環境 `workers/moss-sfx/.venv` 約 7.5 GiB（本機量測）。C 編譯器（`cc`、`gcc` 或 `clang`，或 `$CC`）為選用：有它時以 torch.compile 加速；沒有時自動改為不編譯執行（較慢），並在 `/health`、`/v1/models` 與每個工作結果的 `warnings` 註明，不會報錯 |
 
 只在 RTX 5090 Laptop（24 GB，WSL2 Ubuntu）上完整實測過。其他 GPU 若符合上述需求應可執行，但效能與顯存用量可能不同。
@@ -53,6 +57,9 @@ UV_HTTP_TIMEOUT=600 uv sync --frozen        # 依 uv.lock 建立 .venv（Python 
 # 下載固定 revision 的權重到 ~/.cache/huggingface/（約 16.5 GiB）
 uvx --from huggingface_hub hf download OpenMOSS-Team/MOSS-TTS-Local-Transformer-v1.5 --revision be7766a6735b98bd793f7c79fb720b4d0f5d13b8
 uvx --from huggingface_hub hf download OpenMOSS-Team/MOSS-Audio-Tokenizer-v2 --revision f6e20e543b33d2c252a7ef71bdf8aa71e5ff9169
+# 預設語音模型 Drama 3（授權限制見「Fish Audio Drama 3」）：CUDA 12 函式庫（uv sync --frozen --project workers/fish-drama3）、
+# 固定版本的 audio.cpp 伺服器（核對 sha256）與權重（約 25 GB，核對 sha256）
+scripts/install_fish_drama3.sh --download-weights
 scripts/install_service.sh                  # 安裝並啟動 systemd user service（見下節）
 mkdir -p ~/.local/bin && ln -sfn "$PWD/.venv/bin/tts" ~/.local/bin/tts   # 選用：讓 tts 可直接執行（~/.local/bin 需在 PATH 中）
 claude mcp add -s user local-tts -- "$PWD/.venv/bin/tts-mcp"   # 註冊給 Claude Code
@@ -68,6 +75,8 @@ UV_HTTP_TIMEOUT=600 uv sync --frozen --project workers/moss-sfx      # 建立 wo
 uvx --from huggingface_hub hf download OpenMOSS-Team/MOSS-SoundEffect-v2.0 --revision e35df4d82fbe87fcd5d14e5d100e349c0c3c076d
 systemctl --user restart local-tts                                   # 之後 tts health 的 sfx 區段應顯示 worker_installed: true
 ```
+
+Drama 3：`scripts/install_fish_drama3.sh` 不加 `--download-weights` 時只檢查權重並印出下載指令；之後執行 `systemctl --user restart local-tts`，`tts health` 的 `runtimes` 區段應顯示 `installed: true`、`weights_cached: true`。沒裝執行環境時，使用 `fish-drama3`（包括未指定 `model` 的請求）在送出時就回 503 `model_not_installed`（附 `install_command`）；缺權重時在載入時回 503 `model_weights_missing`（附 `download_command`），其他模型不受影響。不用 Drama 3 的機器（記憶體不足、或授權不適用）把 `config/models.yaml` 的 `default` 改成 `moss-tts-local-v1.5`，並重啟服務。
 
 沒裝 worker 環境時，音效請求回 503 `sfx_worker_not_installed`（附 `install_command`），語音功能不受影響；缺權重時回 503 `model_weights_missing`（附 `download_command`）。
 
@@ -94,7 +103,7 @@ systemctl --user status local-tts
 - 日誌：`journalctl --user -u local-tts -f`
 - 健康檢查：`curl -s localhost:8765/health`（埠可用 `config/server.yaml` 或環境變數 `LOCAL_TTS_PORT` 修改；client 端用 `LOCAL_TTS_URL`）
 - 模型延遲載入：第一個請求才載入，約 10–20 秒；閒置 10 分鐘後自動卸載。
-- 語音模型與音效模型不會同時載入：請求另一種模型時，先卸載目前的模型（音效模型是結束並回收 worker 子程序）再載入，每次切換要數十秒，所以同一個任務的語音與音效應分批生成，不要交錯。
+- 同一時間只載入一個模型：請求另一個模型時，先卸載目前的模型（音效模型與 Drama 3 是結束並回收子程序）再載入，每次切換要數十秒，所以同一個任務的語音與音效應分批生成，不要交錯，也不要交錯使用兩個語音模型。
 - 沒有 systemd 或要除錯時，改為前景執行：`HF_HUB_OFFLINE=1 .venv/bin/tts-server`
 - user service 預設只在使用者登入期間執行；要開機常駐，執行 `sudo loginctl enable-linger $USER`。WSL 中，服務只在 WSL 執行期間運作。
 - 每個工作結束、佇列為空時，把 PyTorch 快取但未使用的顯存還給系統（模型權重仍常駐），方便同機的其他 GPU 工作使用。
@@ -104,16 +113,17 @@ systemctl --user status local-tts
 ## CLI：`tts`
 
 ```bash
-tts say "你好，歡迎收看。" -l zh -o /abs/path/hello.wav            # 等到完成，印出路徑與時長
-tts say -f script.txt -l zh -v demo_zh_female -o /abs/out.mp3     # 從檔案讀（-f - 讀 stdin）
+tts say "你好，歡迎收看。" -o /abs/path/hello.wav                  # 等到完成，印出路徑與時長（預設模型 Drama 3，自行判斷語言）
+tts say -f script.txt -v demo_zh_female -o /abs/out.mp3           # 從檔案讀（-f - 讀 stdin）
+tts say "您来自哪 zuo4 cheng2 shi4？" -m moss-tts-local-v1.5 -l zh -v demo_zh_female -o /abs/moss.wav   # MOSS-TTS：要傳語言
 tts say "..." -o /abs/out.wav --no-wait --json                    # 只送出，exit 3 並印出 job_id
 tts job <job_id> --wait -o /abs/out.wav                           # 等待並取回
-tts clips deck.json -d /abs/audio -l zh -v demo_zh_female         # 多片段：每個片段一個檔（<id>.wav）
+tts clips deck.json -d /abs/audio -v demo_zh_female              # 多片段：每個片段一個檔（<id>.wav）
 tts job <job_id> --wait -d /abs/audio                             # 取回多片段工作
 tts cancel <job_id>                                               # 取消不再需要的工作
 tts jobs                                                          # 服務仍記得的工作（最新的在前）
 tts unload                                                        # 立即卸載模型，釋放顯存
-tts add-voice NAME /abs/ref.wav --description "..." -l zh         # 註冊聲音（--replace 取代）
+tts add-voice NAME /abs/ref.wav --description "..." -l zh -t "錄音裡說的話"   # 註冊聲音（--replace 取代）
 tts remove-voice NAME                                             # 移除註冊的聲音
 tts models | tts voices [-m MODEL] | tts health
 tts sfx "a heavy wooden door slams shut" -s 3 -o /abs/door.wav    # 音效（-s/--seconds 必填，最多 30）
@@ -130,7 +140,7 @@ tts sfx-clips effects.json -d /abs/sfx [-s 4]                      # 多段音�
 - `tts cancel`：排隊中的工作立即取消（印出 `cancelled`）；執行中的工作在正在生成的那一段（或那一批）完成時停止（印出 `cancelling`）
 - `tts jobs`：列出服務仍記得的工作（完成後約保留 1 小時）：id、狀態、錯誤碼、聲音與文字開頭，用來找回遺失的 `job_id`
 - `tts unload`：沒有工作在執行或排隊時立即卸載模型；否則回 `model_busy`（附執行中的工作、佇列長度與預估閒置秒數）。下一個請求會重新載入
-- `tts add-voice` / `tts remove-voice`：見「設定」的註冊聲音
+- `tts add-voice` / `tts remove-voice`：見「設定」的註冊聲音。`-t/--transcript` 是錄音逐字稿（`fish-drama3` 需要；沒給時跳過它，並印出跳過的模型與原因）
 - 等待工作時以 long poll 查詢狀態（工作完成或進度改變時立即回應），不再每秒輪詢
 - `tts sfx PROMPT -s N`：一段音效。`tts sfx-clips FILE`：FILE（`-` 為 stdin）是 JSON 陣列 `[{"id": "door", "prompt": "...", "seconds": 3, "seed": 1}]`（`seconds`、`seed` 可省略；沒有 `seconds` 的片段用 `-s`，沒有 `seed` 的片段用 `--seed` 加上片段序號，都沒有時由服務隨機產生並在結果中回報）。兩者都接受 `-m/--model`、`--seed`、`--format`、`--steps`、`--cfg-scale`、`--overwrite`、`--no-wait`、`--timeout`、`--json`，exit code、`fetch_command` 與錯誤處理同 `tts say`／`tts clips`；取回同樣用 `tts job <id> --wait -o FILE`（或 `-d DIR`）。`tts jobs`、`tts cancel`、`tts models`、`tts unload`、`tts health` 也涵蓋音效工作與模型
 - 環境變數：`LOCAL_TTS_URL`（服務位址）、`LOCAL_TTS_OUTPUT_DIR`（預設輸出目錄）
@@ -152,10 +162,10 @@ stdio MCP server（`.venv/bin/tts-mcp`）。工具：
 | `cancel_speech_job` | 取消工作（語音與音效皆可）：排隊中立即取消（`cancelled`），執行中在正在生成的那一段（或那一批、那一段音效）完成時停止並捨棄（`cancelling`）；不寫檔；已完成的工作回 `job_finished` |
 | `list_speech_jobs` | 服務仍記得的工作，語音與音效皆列（最新的在前；id、`kind`、狀態、聲音、進度、文字或提示開頭）：弄丟 `job_id` 時用來找回，不要重送 |
 | `unload_model` | 沒有工作在執行或排隊時立即卸載目前的模型（語音模型，或結束音效 worker），釋放顯存給其他 GPU 工作；否則回 `model_busy`。下一個請求會重新載入 |
-| `register_voice` | `name`、`reference_audio_path`（絕對路徑，WAV／FLAC，3–30 秒單人語音）、`description`、`language`、`models`、`replace`。由 tts-mcp 讀檔上傳；註冊後不必重啟即可用於 `voice`。說明中要求：真人的聲音要有使用者明確同意才註冊 |
-| `list_models` / `list_voices` / `tts_status` | 唯讀查詢；`list_models` 附 `kind`（`tts`／`sfx`），音效模型另附 `sfx`（秒數範圍、取樣率、worker 是否安裝、compile 狀態）；`list_voices` 附 `source`（`builtin` 內建、`user` 註冊） |
+| `register_voice` | `name`、`reference_audio_path`（絕對路徑，WAV／FLAC，3–30 秒單人語音）、`description`、`language`、`models`、`replace`、`transcript`（錄音逐字稿，最多 1000 字元；`fish-drama3` 需要）。由 tts-mcp 讀檔上傳；註冊後不必重啟即可用於 `voice`。結果的 `skipped_models` 列出預設目標中跳過的模型與原因。說明中要求：真人的聲音要有使用者明確同意才註冊 |
+| `list_models` / `list_voices` / `tts_status` | 唯讀查詢；`list_models` 附 `kind`（`tts`／`sfx`）與 `options`（可傳的選項：`fish-drama3` 只有 `seed`），語音模型附 `sample_rate`、`voice_needs_transcript`，由外部執行環境執行的模型附 `runtime`（是否安裝、權重是否在快取、CPU 專家層數），音效模型附 `sfx`（秒數範圍、取樣率、worker 是否安裝、compile 狀態）；`list_voices` 附 `transcript` 與 `source`（`builtin` 內建、`user` 註冊） |
 
-音效工作的接續方式與語音相同：`pending` 結果的 `next.tool` 一定是同類工作的取回工具。用語音的取回工具（`get_speech_job`／`get_speech_clips`）取音效工作，或反過來，會回 `wrong_job_kind`（附 `tool`：應使用的工具）且不寫任何檔案；MCP 重啟後也一樣（工作種類向服務查詢）。所有工具都拒絕未知參數（`unsupported_parameter`），例如音效工具不接受 `voice`、`language`、`timeline`。
+音效工作的接續方式與語音相同：`pending` 結果的 `next.tool` 一定是同類工作的取回工具。用語音的取回工具（`get_speech_job`／`get_speech_clips`）取音效工作，或反過來，會回 `wrong_job_kind`（附 `tool`：應使用的工具）且不寫任何檔案；MCP 重啟後也一樣（工作種類向服務查詢）。所有工具都拒絕未知參數（`unsupported_parameter`），例如音效工具不接受 `voice`、`language`、`timeline`；模型不支援的選項也一樣，例如對 `fish-drama3` 傳 `language`。
 
 `timeline`：每段一筆 `{index, paragraph, start, end, text}`（秒，相對於輸出檔；不含段間靜音）。段落（空行）一定從新的一段開始，所以一次長呼叫也能依段落切分影片或投影片。預設不回傳，因為它會重複整份輸入文字。`pending` 結果的 `next.arguments` 與錯誤的 `recovery` 會保留 `timeline`。
 
@@ -181,17 +191,17 @@ Codex 另在 `~/.codex/config.toml` 的 `[mcp_servers.local-tts]` 設 `tool_time
 
 兩邊是同一份 skill：平常只有 description 一行進入上下文，任務需要旁白或音效時才載入全文。安裝腳本不寫入 `~/.codex/AGENTS.md`；舊版寫在其中 `<!-- local-tts:begin -->`…`<!-- local-tts:end -->` 與 `<!-- local-tts-sfx:begin -->`…`<!-- local-tts-sfx:end -->` 的區塊會被移除（其餘內容不動，先備份為 `AGENTS.md.bak-local-tts`；標記不成對時什麼都不改並報錯）。
 
-規則內容：觸發情境（影片旁白、簡報配音、教材朗讀、有聲內容；只要文字稿時不觸發）、為耳朵寫稿（數字讀法、`[pause]`、拼音修正讀音）、模型與聲音選擇（未指定 `voice` 時每次呼叫音色不同，多段需同一旁白者時固定同一 `voice`）、輸出放在任務專案目錄、依用途切分檔案（每個場景／投影片一檔，用 `generate_speech_clips` 一次生成）、`pending` 時照 `next` 接續、註冊聲音需使用者同意、旁白完成後可 `unload_model`、交給 ffmpeg 合成的方式與錯誤處理。音效規則：何時使用（非語音的聲音；語音用旁白規則，背景音樂與歌曲不適用）、具體描述聲源與動作、`seconds` ≤ 30、同一成品的所有音效用一次 `generate_sound_effect_clips`、旁白與音效分批生成不交錯（切換模型要數十秒）、用 ffmpeg `adelay`／`amix` 自行放到時間軸、用 ffprobe／volumedetect（及可用時的音訊模型）檢查、不符時換 `seed` 或更具體的描述重生成、`pending` 與錯誤的處理、沒有 MCP 時的 CLI。修改規則後重新執行安裝腳本。
+規則內容：觸發情境（影片旁白、簡報配音、教材朗讀、有聲內容；只要文字稿時不觸發）、為耳朵寫稿（數字讀法、`[pause]`、讀錯時換說法，拼音只在 MOSS-TTS 有效）、模型與聲音選擇（預設 Drama 3 不傳 `language`；需要拼音、使用者指定或 Drama 3 未安裝時改用 MOSS-TTS，並傳 `language` 與 `voice`；商用成品先問使用者；未指定 `voice` 時每次呼叫音色不同，多段需同一旁白者時固定同一 `voice`；註冊聲音一律附逐字稿）、輸出放在任務專案目錄、依用途切分檔案（每個場景／投影片一檔，用 `generate_speech_clips` 一次生成）、`pending` 時照 `next` 接續、註冊聲音需使用者同意、旁白完成後可 `unload_model`、交給 ffmpeg 合成的方式與錯誤處理。音效規則：何時使用（非語音的聲音；語音用旁白規則，背景音樂與歌曲不適用）、具體描述聲源與動作、`seconds` ≤ 30、同一成品的所有音效用一次 `generate_sound_effect_clips`、旁白與音效分批生成不交錯（切換模型要數十秒）、用 ffmpeg `adelay`／`amix` 自行放到時間軸、用 ffprobe／volumedetect（及可用時的音訊模型）檢查、不符時換 `seed` 或更具體的描述重生成、`pending` 與錯誤的處理、沒有 MCP 時的 CLI。修改規則後重新執行安裝腳本。
 
 ## 設定
 
 | 檔案 | 內容 |
 |---|---|
 | `config/server.yaml` | 監聽位址／埠（預設 `127.0.0.1:8765`）、佇列上限、閒置卸載秒數、工作保留時間、同步等待上限、切段參數、音效請求上限 `sfx:`（`max_prompt_chars` 2000、`max_clips` 100、`max_total_seconds` 300） |
-| `config/models.yaml` | 模型註冊表（`default`、`default_sfx`、每個模型的 `kind`（`tts` 預設／`sfx`）、adapter、HF revision、codec 精度、取樣參數、`batch_size`；音效模型另有 `worker`、`max_seconds`、`sample_rate`、`compile`、`load_timeout_seconds`、`generate_timeout_seconds`） |
-| `config/voices.yaml` | 聲音註冊表（名稱、描述、語言、參考音檔、相容模型） |
+| `config/models.yaml` | 模型註冊表（`default`、`default_sfx`、每個模型的 `kind`（`tts` 預設／`sfx`）、adapter、HF revision、codec 精度、取樣參數、`batch_size`；音效模型另有 `worker`、`max_seconds`、`sample_rate`、`compile`、`load_timeout_seconds`、`generate_timeout_seconds`；Drama 3 另有權重的 `repo`／`revision`／`file`／`sha256`、`runtime`、`audiocpp`（版本、下載網址與 sha256）、`voice_needs_transcript`、`cpu_expert_layers`、`context_length`、`threads`、`max_new_tokens`、兩個逾時） |
+| `config/voices.yaml` | 聲音註冊表（名稱、描述、語言、參考音檔、`transcript` 逐字稿、相容模型） |
 
-環境變數：`LOCAL_TTS_CONFIG_DIR`（改用其他設定目錄）、`LOCAL_TTS_PORT`、`LOCAL_TTS_BATCH_SIZE`（覆寫所有語音模型的 `batch_size`）、`LOCAL_TTS_VOICES_DIR`（註冊聲音的目錄）、`LOCAL_TTS_SFX_COMPILE`（`0`／`1`，覆寫音效模型的 `compile`）、`LOCAL_TTS_CACHE_DIR`（torch.compile 的 Inductor／Triton 快取目錄的上層；預設 `$XDG_CACHE_HOME/local-tts`，即 `~/.cache/local-tts`，快取在其下的 `torch-compile/`，保留到下次載入，讓之後的暖機較快）。
+環境變數：`LOCAL_TTS_CONFIG_DIR`（改用其他設定目錄）、`LOCAL_TTS_PORT`、`LOCAL_TTS_BATCH_SIZE`（覆寫能批次生成的語音模型的 `batch_size`；不能批次的模型，例如 `fish-drama3`，維持 1）、`LOCAL_TTS_DRAMA3_CPU_EXPERT_LAYERS`（0–40，覆寫 Drama 3 的 `cpu_expert_layers`）、`LOCAL_TTS_VOICES_DIR`（註冊聲音的目錄）、`LOCAL_TTS_SFX_COMPILE`（`0`／`1`，覆寫音效模型的 `compile`）、`LOCAL_TTS_CACHE_DIR`（torch.compile 的 Inductor／Triton 快取目錄的上層；預設 `$XDG_CACHE_HOME/local-tts`，即 `~/.cache/local-tts`，快取在其下的 `torch-compile/`，保留到下次載入，讓之後的暖機較快）。
 
 批次生成：`batch_size`（預設 1，即關閉）大於 1 時，參考音色確定後，接下來最多 `batch_size` 段的第一次生成會放進同一次批次；每段仍各自做截斷、漏唸、偏短與持續發聲的判定，需要重試或切分的段落改為逐段處理。實測 B=4 約快 2.4 倍、B=8 約快 3.5 倍，顯存多約 0.7／1.6–2.1 GiB（`docs/batch-bench-report.md`）。批次因顯存不足失敗時，該工作其餘部分改為逐段生成，不會報錯。同一個 `seed` 只在相同 `batch_size` 下產生相同音訊。顯存充足的機器可不改 repo，用 systemd drop-in 設定：`systemctl --user edit local-tts`，加入 `[Service]` 與 `Environment=LOCAL_TTS_BATCH_SIZE=4`。
 
@@ -200,17 +210,19 @@ Codex 另在 `~/.codex/config.toml` 的 `[mcp_servers.local-tts]` 設 `tool_time
 - 內建：`config/voices.yaml`（隨 repo 發佈，參考音檔路徑相對於專案根目錄）。
 - 註冊：使用者自己的聲音放在 repo 外的 `$XDG_DATA_HOME/local-tts/voices/`（預設 `~/.local/share/local-tts/voices/`，可用 `LOCAL_TTS_VOICES_DIR` 改），內含 `voices.yaml`（格式相同，路徑相對於該目錄）與參考音檔。用 `tts add-voice`、MCP `register_voice` 或 `PUT /v1/voices/{name}` 新增：上傳的錄音（WAV／FLAC，3–30 秒、單聲道或立體聲、非靜音）轉存為 16-bit WAV，檔名含內容雜湊，取代聲音時排隊中的工作仍讀得到舊檔。名稱不可與內建聲音重複。
 
+逐字稿：`voice_needs_transcript: true` 的模型（`fish-drama3`）複製聲音時需要錄音的逐字稿，註冊時以 `transcript` 提供（去除首尾空白後 1–1000 字元，要和錄音內容完全一致）。未指定 `models` 時，目標是所有能複製聲音的語音模型，但沒有逐字稿時跳過需要逐字稿的模型，聲音的 `language` 不在某模型支援語言內時也跳過它；結果的 `skipped_models` 列出跳過的模型與原因。明確指定這類模型卻沒給逐字稿時回 400 `transcript_required`。手寫的 `voices.yaml` 列出需要逐字稿的模型卻沒有 `transcript` 時，該檔讀取失敗（啟動時為錯誤）。
+
 手動改壞註冊檔時，服務繼續使用上一份有效的聲音，並在 `/health` 的 `voice_config_error` 與 `unknown_voice` 錯誤中說明原因；服務啟動時兩個檔案都必須有效。
 
 ## HTTP API
 
 | 方法 | 路徑 | 說明 |
 |---|---|---|
-| GET | `/health` | 服務狀態、已載入模型、`default_model`／`default_sfx_model`、佇列長度、執行中工作、GPU 記憶體、`estimates`（語音模型實測的 RTF、音效模型每段秒數 `clip_seconds`，以及載入秒數）、`sfx`（各音效模型：是否載入、worker 是否安裝、權重是否已在快取、worker pid、compile 狀態）、`voice_config_error`（註冊檔無法讀取時的原因，否則 null） |
-| GET | `/v1/models` | 模型清單：id、`kind`、是否為該類的預設、是否已載入、支援語言、能力、可用選項；語音模型附 `batch_size`，音效模型附 `sfx` |
+| GET | `/health` | 服務狀態、已載入模型、`default_model`／`default_sfx_model`、佇列長度、執行中工作、GPU 記憶體、`estimates`（語音模型實測的 RTF、音效模型每段秒數 `clip_seconds`，以及載入秒數）、`sfx`（各音效模型：是否載入、worker 是否安裝、權重是否已在快取、worker pid、compile 狀態）、`runtimes`（由外部執行環境執行的語音模型，即 `fish-drama3`：是否載入、是否安裝、權重是否在快取、子程序 pid、CPU 專家層數、context 長度、取樣率）、`voice_config_error`（註冊檔無法讀取時的原因，否則 null） |
+| GET | `/v1/models` | 模型清單：id、`kind`、是否為該類的預設、是否已載入、支援語言、能力、可用選項；語音模型附 `batch_size`、`sample_rate`、`voice_needs_transcript`（外部執行環境的模型另附 `runtime`），音效模型附 `sfx` |
 | POST | `/v1/models/unload` | 立即卸載模型：回 `{"unloaded": 模型 id 或 null, "gpu": …}`；有工作執行或排隊時回 409 `model_busy` |
-| GET | `/v1/voices?model=` | 聲音清單：name、描述、語言、相容模型、`source`（`builtin`／`user`） |
-| PUT | `/v1/voices/{name}?description=&language=&models=&replace=` | 註冊聲音：本體是錄音檔本身（上限 16 MiB）；新增回 201、取代回 200 |
+| GET | `/v1/voices?model=` | 聲音清單：name、描述、語言、相容模型、`transcript`（沒有時為 null）、`source`（`builtin`／`user`） |
+| PUT | `/v1/voices/{name}?description=&language=&models=&replace=&transcript=` | 註冊聲音：本體是錄音檔本身（上限 16 MiB）；新增回 201、取代回 200；回應附 `skipped_models` |
 | DELETE | `/v1/voices/{name}` | 移除註冊的聲音（內建聲音回 409 `voice_not_removable`） |
 | POST | `/v1/audio/speech` | 同步生成，直接回傳音訊 bytes（OpenAI 相容子集） |
 | POST | `/v1/jobs` | 非同步生成，回傳 202 與工作 ID（長旁白用，避免呼叫端逾時）；以 `clips` 取代 `input` 時為多片段工作 |
@@ -228,7 +240,7 @@ Codex 另在 `~/.codex/config.toml` 的 `[mcp_servers.local-tts]` 設 `tool_time
 | `model` | | 省略時用 `models.yaml` 的 `default` |
 | `voice` | | 省略時不使用已註冊的聲音；同一次呼叫內，以第一個合格片段作為後續片段的參考，維持音色一致 |
 | `response_format` | | `wav`（預設，16-bit PCM）、`flac`、`mp3` |
-| `language` | | **擴充欄位**：語言代碼或名稱（`zh`、`en`、`Chinese`…）；已知語言時建議提供 |
+| `language` | | **擴充欄位**：語言代碼或名稱（`zh`、`en`、`Chinese`…）；已知語言時建議提供。只有選項（`/v1/models` 的 `options`）含 `language` 的模型接受；`fish-drama3` 自行判斷語言，傳入時回 `unsupported_parameter` |
 | `seed` | | **擴充欄位**：整數亂數種子（0 至 2³²−1）；只在相同 `batch_size` 下可重現 |
 
 其他欄位（如 OpenAI 的 `speed`、`instructions`）一律回 `unsupported_parameter`，不會被靜默忽略；未知的查詢參數也一樣。請求本體上限 256 KiB（解析前檢查；註冊聲音的上傳為 16 MiB）。
@@ -245,11 +257,11 @@ Codex 另在 `~/.codex/config.toml` 的 `[mcp_servers.local-tts]` 設 `tool_time
 
 `POST /v1/jobs` 與 `/v1/audio/speech` 接受 `Idempotency-Key` 標頭（1–128 個可列印 ASCII 字元）：用同一個鍵重送，會拿回第一次建立的工作，不會再生成一次。`tts` CLI 與 `tts-mcp` 每次送出都帶新鍵；送出後沒收到回應（連線中斷、逾時）時，會用同一個鍵重試最多 2 次。
 
-音訊回應標頭（`X-TTS-Model`、`X-TTS-Voice`、`X-TTS-Language` 以 percent-encoding 編碼，名稱可含中文）：`X-TTS-Job-Id`、`X-TTS-Model`、`X-TTS-Voice`、`X-TTS-Duration`、`X-TTS-Sample-Rate`、`X-TTS-Channels`、`X-TTS-Segments`、`X-TTS-Language`、`X-TTS-Retries`、`X-TTS-Splits`（截斷切分次數）。輸出為 48 kHz 立體聲。
+音訊回應標頭（`X-TTS-Model`、`X-TTS-Voice`、`X-TTS-Language` 以 percent-encoding 編碼，名稱可含中文）：`X-TTS-Job-Id`、`X-TTS-Model`、`X-TTS-Voice`、`X-TTS-Duration`、`X-TTS-Sample-Rate`、`X-TTS-Channels`、`X-TTS-Segments`、`X-TTS-Language`、`X-TTS-Retries`、`X-TTS-Splits`（截斷切分次數）。輸出格式依模型：MOSS-TTS 為 48 kHz 立體聲，Drama 3 為 44.1 kHz 單聲道（`/v1/models` 的 `sample_rate`）。
 
 ```bash
 curl -s localhost:8765/v1/audio/speech -H 'Content-Type: application/json' \
-  -d '{"input":"你好，歡迎收看。","language":"zh","voice":"demo_zh_female"}' -o hello.wav
+  -d '{"input":"你好，歡迎收看。","voice":"demo_zh_female"}' -o hello.wav
 ```
 
 ### 音效
@@ -297,7 +309,7 @@ curl -s localhost:8765/v1/sfx/jobs -H 'Content-Type: application/json' \
 | `sync_timeout` | 504 | `/v1/audio/speech` 超過 `sync_timeout_seconds`（預設 1800 秒）仍未完成；附 `job_id`，工作繼續執行，改用 `/v1/jobs/{id}` 查詢，不要重送 |
 | `segment_truncated` | 500 | 某段切細重試後仍被截斷；附 `segment`（段落索引）與 `text` |
 | `segment_failed` | 500 | 某段重試後輸出仍異常（過短／空白）；附 `segment` 與 `text` |
-| `model_load_failed` / `gpu_out_of_memory` / `internal_error` | 500 | 生成時發生的例外附 `segment`（段落索引） |
+| `model_load_failed` / `gpu_out_of_memory` / `internal_error` | 500 | 生成時發生的例外附 `segment`（段落索引）。Drama 3 的 `gpu_out_of_memory` 附 `cpu_expert_layers` 與 `override_env`，訊息說明可提高 `LOCAL_TTS_DRAMA3_CPU_EXPERT_LAYERS` |
 | `unknown_job` / `job_not_finished` | 404 / 409 | `job_not_finished` 附 `job_status`（queued／running） |
 | `cancelled` | 409 | 工作已被取消（工作狀態為 failed）；需要時重新送出 |
 | `job_finished` | 409 | 取消已完成的工作；附 `job_status` |
@@ -314,9 +326,44 @@ curl -s localhost:8765/v1/sfx/jobs -H 'Content-Type: application/json' \
 | `sfx_worker_failed` / `sfx_worker_timeout` | 500 | 音效 worker 啟動失敗、結束或無回應（逾時的 worker 會被終止並回收）；下一個工作會啟動新的 worker |
 | `sfx_generation_failed` / `sfx_invalid_output` | 500 | 某段音效失敗（只讓該段失敗） |
 | `model_unload_failed` | 500 | 模型無法卸載（例如 worker 無法回收）；在它釋放之前不會載入其他模型 |
+| `model_not_installed` | 503 | Drama 3：audio.cpp 伺服器或 CUDA 12 函式庫未安裝，或伺服器找不到函式庫（附 `install_command`）；送出時就檢查 |
+| `model_runtime_failed` / `model_runtime_timeout` | 500 | Drama 3：audio.cpp 伺服器啟動失敗、結束、回應無效，或載入／生成逾時（`load_timeout_seconds`／`generate_timeout_seconds`）；伺服器會被終止並回收，下一個工作重新啟動它 |
+| `model_request_rejected` | 500 | Drama 3：audio.cpp 拒絕了某段請求（伺服器仍在執行） |
+| `unsupported_markup` | 400 | Drama 3：輸入含 `<|...|>` 控制標記（例如 `<|speaker:0|>` 說話人標記，目前不支援）；附 `token` |
+| `transcript_required` / `invalid_transcript` | 400 | 註冊聲音時明確指定需要逐字稿的模型卻沒給 `transcript`（附 `model`）／逐字稿空白或超過 1000 字元 |
 | `clips_job` / `not_a_clips_job` | — | 用戶端：工作種類與取回方式不符（多片段工作用 `get_speech_clips`／`get_sound_effect_clips`／`tts job -d`，一般工作用 `get_speech_job`／`get_sound_effect_job`／`tts job -o`） |
 | `wrong_job_kind` | — | 用戶端（MCP）：用語音的取回工具取音效工作或反之；附 `tool`（應使用的工具），不寫檔 |
 | `download_incomplete` | — | 用戶端：同一次呼叫的音訊下載超過 30 秒，未寫入的片段再呼叫一次即可 |
+
+## Fish Audio Drama 3（預設語音模型）
+
+`fish-drama3` 是 [Fish Audio Drama 3](https://huggingface.co/fishaudio/drama-3)（35B MoE、每個 token 啟用 3B）的 Q4_K_S GGUF 版（[Jmica/Drama-3-GGUF](https://huggingface.co/Jmica/Drama-3-GGUF) V2，固定 revision），由 [audio.cpp](https://github.com/0xShug0/audio.cpp) v0.9.6 的預編譯伺服器執行。它是預設的語音模型（2026-11-28 經專案擁有者同意，由 MOSS-TTS 改為 Drama 3）：MOSS-TTS 在沒有指定聲音時，第一段常常唸成聽不懂的內容（中文長文不帶聲音，6 個 seed 都發生；Drama 3 都唸對，見 [docs/drama3-report.md](docs/drama3-report.md)）。要用 MOSS-TTS 時明確指定 `model: "moss-tts-local-v1.5"`（CLI `-m moss-tts-local-v1.5`），並傳 `language` 與 `voice`。安裝見「安裝」。
+
+**授權（Built with Fish Audio）**：權重採 [Fish Audio Community License v1.0](https://huggingface.co/fishaudio/drama-3)（不是 Apache-2.0）。重點（以授權全文為準）：
+
+- 研究與非商業用途免費。
+- 商業用途只在「你與關係企業合計的年營收低於 50 萬美元」時免費；達到門檻後 30 天內要通知 Fish Audio，90 天過渡期後需另簽商業授權。
+- 不授權 Hosted Service：不能把它開放給第三方，讓他們用自己的文字或聲音樣本生成語音（API、網站等）。替自己的內容生成旁白、或替客戶生成成品音檔不算。本服務只綁 127.0.0.1，不要對外開放。
+- 不可未經本人同意模仿可辨識的真人聲音；不可用它的輸出訓練其他語音模型。
+- 散布或提供使用它的產品時，要明顯標示 "Built with Fish Audio"。
+- audio.cpp 是 Apache-2.0（ShugoAI LLC）；CUDA 12 函式庫來自 NVIDIA 的 PyPI wheels。出處見 [NOTICE](NOTICE)。
+
+**和 MOSS-TTS 的差異**：
+
+| | MOSS-TTS | Drama 3（預設） |
+|---|---|---|
+| 輸出 | 48 kHz 立體聲 | 44.1 kHz 單聲道（兩者的檔案不能直接 `-c copy` 串接） |
+| `language` | 支援（建議提供） | 不接受（自行判斷語言），傳入時回 `unsupported_parameter`；`options` 只有 `seed` |
+| `[pause Xs]` | 模型自己停頓 | 服務在標記處切段，插入精確長度的靜音（模型本身會把 `[pause 2s]` 停成約 5 秒） |
+| 拼音修正讀音 | 支援 | 不支援（`capabilities.pinyin: false`） |
+| `<\|speaker:N\|>` 等控制標記 | — | 目前不支援，回 `unsupported_markup`；`[laughs]` 這類方括號標記照原樣送給模型 |
+| 聲音 | 參考音檔 | 參考音檔加逐字稿（`transcript`）；沒有逐字稿的聲音不能用 |
+| 未指定 `voice` | 第一段 ≥ 3 秒的輸出當參考 | 同，參考是那一段的音訊 token（`vq_codes`）與文字 |
+| 批次生成 | `batch_size`／`LOCAL_TTS_BATCH_SIZE` | 不支援（永遠逐段） |
+
+**資源與設定**（`config/models.yaml`）：`cpu_expert_layers`（預設 40，0–40；放在 CPU 計算的 MoE 專家層數，可用 `LOCAL_TTS_DRAMA3_CPU_EXPERT_LAYERS` 覆寫）在 24 GB 筆電 GPU 上的實測：40 → 整卡顯存峰值約 10.5–12 GB、RTF 約 0.63–0.69；24 → 約 19 GB、0.51；12 → 23.7 GB（太接近上限）、0.43。數字越小越快、但用的顯存越多；顯存不足時回 `gpu_out_of_memory`，訊息會建議調高這個值。`context_length` 4096（足夠一個 30 秒參考加一段 30 秒的輸出）、`max_new_tokens` 2048（每段約 95 秒上限）、`threads`（預設為 CPU 數，最多 16）、`load_timeout_seconds` 600、`generate_timeout_seconds` 600。
+
+**載入與執行**：載入時啟動 audio.cpp 伺服器子程序（只聽 127.0.0.1 的隨機埠，設定檔放在只有自己可讀的暫存目錄），等到模型可用；權重已在系統快取時約 12–20 秒。每次載入後的第一段多約 35 秒的暖機。卸載、閒置卸載與切換模型時結束並回收子程序；伺服器結束、無回應或回應異常時，該工作以 `model_runtime_failed`／`model_runtime_timeout` 失敗，下一個工作會重新啟動它。服務被強制結束時子程序也會跟著結束。
 
 ## 長文處理
 
@@ -324,7 +371,7 @@ curl -s localhost:8765/v1/sfx/jobs -H 'Content-Type: application/json' \
 2. 依估計時長把句子打包成段（預設每段 ≤ 30 秒）
 3. 每段生成上限依估計時長設定（≤ `max_new_tokens`）；達上限視為截斷 → 切成兩半重試（最多 2 層；子段同樣處理邊界 `[pause]` 與參考音色）
 4. 輸出比估計短太多（< 0.3× 估計 − 0.5 秒，視為漏唸）或長太多（> 2.2× 估計 + 3 秒，視為模型唸完後繼續發聲）→ 重試（最多 2 次）；最終失敗回報段落索引（`segment_failed`）。介於 0.3× 與 0.7× 之間（可能漏了一句；實測漏一整句的英文段為 0.66×，129 個正常段落最低 0.75×）也重試，重試後仍偏短時保留最長的一次，不報錯，但在結果的 `warnings` 註明是哪一段，並附該段文字。實測正常語音多為估計的 0.75–2.1 倍（中文約 1.5 倍）
-5. 去除每段首尾靜音後拼接：段間 0.35 秒、段落間 0.8 秒；位於段首尾的 `[pause]` 轉為實際靜音
+5. 去除每段首尾靜音後拼接：段間 0.35 秒、段落間 0.8 秒；位於段首尾的 `[pause]` 轉為實際靜音。模型本身不照 `[pause]` 停頓時（Drama 3：實測 `[pause 2s]` 變成約 5 秒），每個 `[pause]` 都會切出新的一段，停頓成為精確長度的靜音，且該處不再加段間靜音；時間軸每段一筆
 6. 有 `voice` 時每段用同一參考音檔；未指定時以第一段（≥ 3 秒）的輸出作為後續段的參考，維持音色一致；在它之前的較短片段（例如標題）會用該參考重新生成一次
 7. `batch_size` > 1 時，參考音色確定後的段落以批次生成第一次嘗試（見「設定」）；結果中繼資料的 `batch_size` 是實際生成過的最大批次（沒有批次，例如只有一段或一開始就顯存不足時為 1）
 
@@ -333,7 +380,8 @@ curl -s localhost:8765/v1/sfx/jobs -H 'Content-Type: application/json' \
 - **模型錯讀與偶發漏字**：整句漏唸通常會讓該段明顯偏短而觸發重試（見「長文處理」第 4 點）；MOSS-TTS 偶爾會讀錯字（實測如「請求」「閒置」「過去」、罕用字「逕流」），也可能漏掉片段開頭幾個字（第 4 步 `scene03.wav` 漏了「計時器一響」）。句中少幾個字的漏唸是模型本身的問題，服務端不另加防護（時長檢查抓不到）。需要完整性保證時，用 `scripts/asr_compare.py` 回轉比對並人工聆聽；讀音可用拼音或常用字形修正（見 Agent 規則）。
 - **參考音檔的內容會被照抄**：目標文字與參考音檔講的主題相近時，模型可能把參考音檔的詞句唸進輸出。實測 `demo_zh_female`（參考音檔唸「太陽系八大行星之一」）生成「太陽系的介紹。」等介紹太陽系的句子時，輸出變成「太陽系八大行星之一」，時長正常，所以時長檢查抓不到（`docs/clips-accept-report.md`）。選擇與內容主題無關的參考音檔；註冊聲音時也一樣。
 - **未指定 `voice` 的音色**：同一次呼叫（含同一個多片段工作）內維持一致，不同呼叫之間音色不同；多段需同一旁白者時請固定 `voice`，或用多片段工作一次生成。
-- 服務只綁定 `127.0.0.1`，沒有身分驗證；不要對外開放埠。
+- 服務只綁定 `127.0.0.1`，沒有身分驗證；不要對外開放埠。Drama 3 的 audio.cpp 子程序同樣只聽 127.0.0.1（隨機埠、無驗證），同一台機器上的其他程式可以連到它。
+- **Drama 3**：只在這台 24 GB 筆電 GPU 上實測過；需要約 18 GiB 以上的空閒記憶體（專家層在 CPU）。`<|speaker:N|>` 多說話人標記、串流與 `language` 都不支援；中文多音字不能用拼音修正。
 
 ## 測試
 
@@ -341,7 +389,9 @@ curl -s localhost:8765/v1/sfx/jobs -H 'Content-Type: application/json' \
 .venv/bin/python -m pytest -q tests          # 切段、重試／截斷、排程與 API（假 adapter，不需 GPU）
 ```
 
-單元測試不需要 worker 環境或 GPU：音效部分用假 adapter，以及用服務自己的 Python 執行的假 worker 腳本（`tests/fake_sfx_worker.py`）測試真正的傳輸層。
+單元測試不需要 worker 環境或 GPU：音效部分用假 adapter，以及用服務自己的 Python 執行的假 worker 腳本（`tests/fake_sfx_worker.py`）測試真正的傳輸層。Drama 3 的 adapter 對著假的 audio.cpp 伺服器（`tests/fake_audiocpp_server.py`）測試：子程序的啟動、停止與回收、送出的請求內容、回應檢查，以及崩潰、卡住、回應過大或格式錯誤、顯存不足與埠被佔用等情況。
+
+Drama 3 實測（服務需在執行中，並已安裝 Drama 3；約 15 分鐘）：`scripts/drama3_run.sh outputs/drama3-accept/<名稱> [中文聲音] [英文聲音]`，檢查 CLI 的錯誤情境（`language`、控制標記、逐字稿規則）、中英文長文（有無聲音）、context 的最壞情況（28 秒參考加約 29 秒的一段），再以 `scripts/drama3_mcp_stdio.py` 經 stdio 驅動 `tts-mcp` 生成同樣四種。每次生成只在生成期間持有 `~/.cache/gpu-test.lock`（可用 `GPU_LOCK` 改）。
 
 音效實測（需要 GPU 與 worker 環境）：`scripts/sfx_run.sh outputs/sfx/<名稱> [埠]` 從這個 checkout 在非預設埠（預設 8791）啟動服務並執行 `scripts/sfx_smoke.py`（一段音效與 3 段工作，檢查取樣率、時長、非靜音，以及語音 → 音效 → 語音的切換）；埠已被佔用時拒絕執行。先卸載常駐服務的模型（`tts unload`），避免兩份模型搶顯存。`scripts/sfx_mcp_stdio.py <輸出目錄> [埠]` 經 stdio 驅動 `tts-mcp` 的音效工具（需要該埠上的服務正在執行）。
 
@@ -361,4 +411,4 @@ ASR 比對（`scripts/asr_compare.py`）會把每個漏字、多字的地方剪�
 
 ## 授權
 
-本專案以 [Apache License 2.0](LICENSE) 授權。相依的 MOSS-TTS（含 MOSS-SoundEffect v2.0 的程式）與內附的 demo 參考音檔同樣是 Apache-2.0，出處見 [NOTICE](NOTICE)；模型權重從 Hugging Face 下載，依其模型頁面的授權使用（MOSS-SoundEffect-v2.0 的模型頁面標示 Apache-2.0）。
+本專案以 [Apache License 2.0](LICENSE) 授權。相依的 MOSS-TTS（含 MOSS-SoundEffect v2.0 的程式）與內附的 demo 參考音檔同樣是 Apache-2.0，出處見 [NOTICE](NOTICE)；模型權重從 Hugging Face 下載，依其模型頁面的授權使用（MOSS-SoundEffect-v2.0 的模型頁面標示 Apache-2.0）。選用的 Fish Audio Drama 3 權重採 Fish Audio Community License v1.0（商用與 Hosted Service 有限制，見「Fish Audio Drama 3」；Built with Fish Audio），執行它的 audio.cpp 是 Apache-2.0；兩者都不隨本 repo 散布，由 `scripts/install_fish_drama3.sh` 下載。

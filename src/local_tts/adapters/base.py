@@ -44,6 +44,14 @@ class ModelAdapter(ABC):
     def release_cache(self) -> None:
         """Free cached-but-unused accelerator memory between jobs (optional)."""
 
+    def installed(self) -> bool:
+        """Whether whatever the model needs outside the service (an environment, a runtime) is present."""
+        return True
+
+    def install_error(self) -> TTSError:
+        """The error to report when installed() is False."""
+        return TTSError("model_not_installed", f"Model '{self.entry.id}' is not installed.", 503)
+
     def status(self) -> dict[str, Any]:
         """Extra facts for /health and /v1/models (optional)."""
         return {}
@@ -54,8 +62,18 @@ class Adapter(ModelAdapter):
 
     kind = "tts"
     frames_per_second: float = 12.5
+    sample_rate: Optional[int] = None  # output sample rate (reported by /v1/models)
     # Whether generate_batch() is implemented (required for batch_size > 1 in models.yaml).
     supports_batch: bool = False
+    # Whether the model itself honours a [pause Xs] marker inside a segment. If not, the engine cuts
+    # the text at every such marker and inserts exact silence there.
+    inline_pause: bool = True
+    # Whether the model runs on torch in the service process (so the scheduler may free torch's
+    # cached GPU memory after an out-of-memory error).
+    uses_torch: bool = False
+
+    def check_text(self, text: str) -> None:
+        """Reject input this model cannot handle (TTSError, 400) before the job is queued (optional)."""
 
     @abstractmethod
     def voice_reference(self, voice: VoiceEntry) -> Any:
@@ -106,17 +124,9 @@ class SoundEffectAdapter(ModelAdapter):
         # Notes about the loaded model the caller should see (e.g. running uncompiled); set by load().
         self.warnings: list[str] = []
 
-    def installed(self) -> bool:
-        """Whether whatever the model needs outside the service (e.g. its environment) is present."""
-        return True
-
     def status(self) -> dict[str, Any]:
         return {"installed": self.installed(), "min_seconds": self.min_seconds, "max_seconds": self.max_seconds,
                 "sample_rate": self.sample_rate, "channels": self.channels}
-
-    def install_error(self) -> TTSError:
-        """The error to report when installed() is False."""
-        return TTSError("model_not_installed", f"Model '{self.entry.id}' is not installed.", 503)
 
     @abstractmethod
     def generate(self, prompt: str, *, seconds: float, seed: int, num_inference_steps: Optional[int],

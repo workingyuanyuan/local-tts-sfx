@@ -9,7 +9,7 @@
   tts cancel <job_id>                          (stop a job that is no longer needed)
   tts jobs                                     (jobs the service still knows, newest first)
   tts unload                                   (free GPU memory now; refused while jobs run or wait)
-  tts add-voice NAME /abs/ref.wav [--description D] [--language L] [--model ID] [--replace]
+  tts add-voice NAME /abs/ref.wav [--description D] [--language L] [--model ID] [--transcript T] [--replace]
   tts remove-voice NAME                        (registered voices only)
   tts models | tts voices [--model ID] | tts health
   --timeline (say / clips / job): also report each segment's start/end seconds and text (speech only)
@@ -344,9 +344,10 @@ async def cmd_unload(c: TTSClient, a) -> int:
 
 async def cmd_add_voice(c: TTSClient, a) -> int:
     r = await c.register_voice(a.name, a.reference, description=a.description, language=a.language,
-                               models=a.model, replace=a.replace)
+                               models=a.model, replace=a.replace, transcript=a.transcript)
+    skipped = "".join(f"; not for {s['model']}: {s['reason']}" for s in r.get("skipped_models") or [])
     _print(r, a.json, f"{'replaced' if r['replaced'] else 'registered'} voice {r['name']} "
-                      f"({r['seconds']}s, models: {', '.join(r['models'])})")
+                      f"({r['seconds']}s, models: {', '.join(r['models'])}{skipped})")
     return 0
 
 
@@ -480,6 +481,8 @@ def main(argv=None) -> int:
     av.add_argument("-l", "--language", help="the recording's language, e.g. zh, en")
     av.add_argument("-m", "--model", action="append", help="model the voice is for (repeatable; default: all "
                     "models that can clone)")
+    av.add_argument("-t", "--transcript", help="exactly what is said in the recording (needed by models such as "
+                    "fish-drama3; without it they are skipped)")
     av.add_argument("--replace", action="store_true", help="replace a registered voice with this name")
     av.set_defaults(func=cmd_add_voice)
     rv = sub.add_parser("remove-voice", parents=[common], help="remove a registered voice")

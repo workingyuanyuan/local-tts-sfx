@@ -3,6 +3,8 @@ import gc
 import time
 
 from tests.fakes import FAIL_GEN, FAIL_LOAD, GATE, LOAD_HELD
+from tests import fakes
+
 
 def wait_status(c, job_id, statuses, timeout=10):
     end = time.time() + timeout
@@ -196,7 +198,7 @@ def test_batch_size_config_and_env_override(monkeypatch, tmp_path):
     import pytest
     from local_tts import config as config_module
     from local_tts.engine import ModelManager
-    (tmp_path / "models.yaml").write_text((config_module.CONFIG_DIR / "models.yaml").read_text())
+    (tmp_path / "models.yaml").write_text(fakes.models_yaml())
     (tmp_path / "voices.yaml").write_text("voices: {}\n")
     monkeypatch.setattr(config_module, "CONFIG_DIR", tmp_path)
     monkeypatch.delenv("LOCAL_TTS_BATCH_SIZE", raising=False)
@@ -204,20 +206,34 @@ def test_batch_size_config_and_env_override(monkeypatch, tmp_path):
     assert reg.models[reg.default_model].options["batch_size"] == 1  # the repo default: off
     monkeypatch.setenv("LOCAL_TTS_BATCH_SIZE", "4")
     reg = config_module.load_registry()
+    assert reg.batch_size_override == 4
+    ModelManager(reg)  # the MOSS adapter can batch: the manager applies the override
     assert reg.models[reg.default_model].options["batch_size"] == 4
-    ModelManager(reg)  # the MOSS adapter can batch
     for bad in ("0", "-1", "2.5", "four"):
         monkeypatch.setenv("LOCAL_TTS_BATCH_SIZE", bad)
         with pytest.raises(ValueError, match="batch_size"):
             config_module.load_registry()
 
 
-def test_batch_size_rejected_for_adapters_that_cannot_batch(monkeypatch, tmp_path):
+def test_batch_env_applies_only_to_adapters_that_can_batch(monkeypatch, tmp_path):
+    """LOCAL_TTS_BATCH_SIZE=4 with a batching and a non-batching speech model in one registry: the
+    first batches, the second keeps 1 (regression: the override used to make the service refuse to start)."""
     import pytest
     from local_tts import config as config_module
     from local_tts.adapters import ADAPTERS
     from local_tts.engine import ModelManager
-    monkeypatch.setitem(ADAPTERS, "moss_local", "tests.fakes:GatedAdapter")  # supports_batch = False
+    monkeypatch.setitem(ADAPTERS, "plain", "tests.fakes:GatedAdapter")  # supports_batch = False
+    (tmp_path / "models.yaml").write_text(
+        fakes.models_yaml()
+        + "\n  plain-tts:\n    adapter: plain\n    description: no batching\n")
+    (tmp_path / "voices.yaml").write_text("voices: {}\n")
+    monkeypatch.setattr(config_module, "CONFIG_DIR", tmp_path)
     monkeypatch.setenv("LOCAL_TTS_BATCH_SIZE", "4")
+    reg = config_module.load_registry()
+    ModelManager(reg)
+    assert reg.models[reg.default_model].options["batch_size"] == 4
+    assert reg.models["plain-tts"].options["batch_size"] == 1
+    # batch_size > 1 written in models.yaml for an adapter that cannot batch is still an error
+    reg.models["plain-tts"].options["batch_size"] = 2
     with pytest.raises(ValueError, match="cannot generate in batches"):
-        ModelManager(config_module.load_registry())
+        ModelManager(reg)

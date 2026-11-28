@@ -402,7 +402,8 @@ class Scheduler:
                 error = TTSError("gpu_out_of_memory", f"GPU out of memory{at}: {e}", 500, **where)
             else:
                 error = TTSError("internal_error", f"{type(e).__name__}{at}: {e}", 500, **where)
-        if error is not None and error.code == "gpu_out_of_memory" and req.kind == "tts":  # sfx: another process
+        if (error is not None and error.code == "gpu_out_of_memory"
+                and getattr(self.manager.adapter(req.model.id), "uses_torch", False)):  # else: another process
             import torch
             torch.cuda.empty_cache()
         with self.cond:

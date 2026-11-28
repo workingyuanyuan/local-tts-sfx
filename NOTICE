@@ -19,3 +19,17 @@ Demo voice reference audio taken from the MOSS-TTS repository (Apache-2.0):
   assets/audio/reference_zh.wav
 - assets/voices/demo_en.wav: assets/audio/reference_en_0.mp3 (same duration, 6.62 s), converted
   to 16-bit PCM WAV with ffmpeg
+
+Optional speech model Fish Audio Drama 3 (Built with Fish Audio): neither its weights nor audio.cpp are
+distributed with this repository; scripts/install_fish_drama3.sh downloads them.
+- Weights: Jmica/Drama-3-GGUF (revision 060acc8e5d9e5d16baf647c775dfe1a1438f5f35, file
+  drama-3-backbone-8bit-experts-Q4_K_S.gguf), an independent GGUF conversion of fishaudio/drama-3, loaded
+  from the Hugging Face cache at runtime. "These Fish Audio Materials are licensed under the Fish Audio
+  Community License, Version 1.0. Copyright © 39 AI, INC. All Rights Reserved." The license allows research
+  and non-commercial use; commercial use only while the annual revenue of the user and its affiliates is
+  below USD 500,000, and no hosted service. See https://huggingface.co/fishaudio/drama-3 and the
+  repository's LICENSE and NOTICE files.
+- Runtime: audio.cpp v0.9.6 (https://github.com/0xShug0/audio.cpp), prebuilt audiocpp_server from its
+  release, Apache License, Version 2.0, Copyright 2026 ShugoAI LLC; its LICENSE file is installed next to
+  it in workers/fish-drama3/runtime/. Its CUDA 12 libraries come from NVIDIA's nvidia-*-cu12 Python wheels
+  (NVIDIA license), installed into workers/fish-drama3/.venv.

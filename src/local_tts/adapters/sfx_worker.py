@@ -12,10 +12,12 @@ import json
 import logging
 import math
 import os
+import re
 import select
 import signal
 import struct
 import subprocess
+import sys
 import threading
 import time
 from typing import Optional
@@ -63,41 +65,79 @@ def number_field(header: dict, key: str, lo: float, hi: float) -> float:
     return float(value)
 
 
-class WorkerProcess:
-    def __init__(self, argv: list[str], env: dict[str, str], name: str, cwd: Optional[str] = None):
+# Runs the real program with PR_SET_PDEATHSIG(SIGKILL), so it dies if the service is killed (SIGKILL
+# skips our cleanup). argv: parent pid, program, args. The signal fires when the *thread* that started
+# the child ends, so start it from a long-lived thread (the GPU worker). Not preexec_fn: unsafe with threads.
+_DIE_WITH_PARENT = (
+    "import ctypes,os,signal,sys\n"
+    "if ctypes.CDLL(None,use_errno=True).prctl(1,int(signal.SIGKILL),0,0,0)!=0:sys.exit('prctl failed')\n"
+    "if os.getppid()!=int(sys.argv[1]):os._exit(1)\n"
+    "os.execv(sys.argv[2],sys.argv[2:])\n"
+)
+
+
+class ChildProcess:
+    """A child program in its own session (process group): started with a thread draining its output
+    into the log (the last lines kept for error messages, so the pipe never fills), stopped with
+    SIGTERM then SIGKILL of the whole group, and always reaped. By default stdin is closed and
+    stderr goes to stdout; WorkerProcess adds the framed message protocol."""
+
+    output_log_level = logging.INFO
+    # Lines kept out of the tail (still logged at DEBUG), e.g. a runtime's per-request chatter.
+    tail_ignore: Optional[re.Pattern] = None
+
+    def __init__(self, argv: list[str], env: dict[str, str], name: str, cwd: Optional[str] = None,
+                 die_with_parent: bool = False):
         self.argv, self.env, self.name, self.cwd = argv, env, name, cwd
+        self.die_with_parent = die_with_parent
         self.proc: Optional[subprocess.Popen] = None
         self._tail: collections.deque[str] = collections.deque(maxlen=STDERR_TAIL_LINES)
         self._drain: Optional[threading.Thread] = None
-        self._buf = bytearray()
 
     # --- lifecycle ---------------------------------------------------------------------------------
 
+    def _stdio(self) -> dict:
+        return {"stdin": subprocess.DEVNULL, "stdout": subprocess.PIPE, "stderr": subprocess.STDOUT}
+
+    def _output(self):
+        """The stream the drain thread reads."""
+        return self.proc.stdout
+
     def start(self) -> None:
+        argv = self.argv
+        if self.die_with_parent:
+            argv = [sys.executable, "-I", "-c", _DIE_WITH_PARENT, str(os.getpid()), *argv]
         try:
             # Own session: stopping it also stops whatever it started (e.g. compiler subprocesses).
-            self.proc = subprocess.Popen(self.argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                         stderr=subprocess.PIPE, env=self.env, cwd=self.cwd, bufsize=0,
-                                         start_new_session=True, close_fds=True)
+            self.proc = subprocess.Popen(argv, env=self.env, cwd=self.cwd, bufsize=0, start_new_session=True,
+                                         close_fds=True, **self._stdio())
         except OSError as e:
             raise WorkerError("start", f"could not start {self.argv[0]}: {e}") from None
-        # Writes never block: send() waits for room with a deadline, so a worker that stops reading
-        # cannot hold the caller (the GPU scheduler thread) forever.
-        os.set_blocking(self.proc.stdin.fileno(), False)
-        self._drain = threading.Thread(target=self._drain_stderr, name=f"{self.name}-stderr", daemon=True)
+        self._started()
+        self._drain = threading.Thread(target=self._drain_output, name=f"{self.name}-output", daemon=True)
         self._drain.start()
+
+    def _started(self) -> None:
+        """Hook run right after the process exists."""
 
     @property
     def pid(self) -> Optional[int]:
-        return self.proc.pid if self.proc is not None else None
+        proc = self.proc  # read once: status readers run beside the GPU thread that stops it
+        return proc.pid if proc is not None else None
 
     def alive(self) -> bool:
-        return self.proc is not None and self._exit_status() is None
-
-    def _exit_status(self) -> Optional[str]:
-        """None while the worker runs, else how it ended. Never reaps it: while it is an unreaped zombie
-        its pid (= its process group id) cannot be reused, so the group can still be killed safely."""
         proc = self.proc
+        return proc is not None and self._exit_status(proc) is None
+
+    def exit_status(self) -> Optional[str]:
+        """None while it runs (or was never started), else how it ended (it stays unreaped)."""
+        proc = self.proc
+        return None if proc is None else self._exit_status(proc)
+
+    def _exit_status(self, proc: Optional[subprocess.Popen] = None) -> Optional[str]:
+        """None while the child runs, else how it ended. Never reaps it: while it is an unreaped zombie
+        its pid (= its process group id) cannot be reused, so the group can still be killed safely."""
+        proc = proc if proc is not None else self.proc
         if proc.returncode is not None:
             code = proc.returncode
             return f"killed by signal {-code}" if code < 0 else f"exit code {code}"
@@ -117,37 +157,33 @@ class WorkerProcess:
             time.sleep(0.05)
         return True
 
+    def _ask_exit(self, grace: float) -> float:
+        """Ask the child to exit on its own; returns how long to wait before signalling (0: signal now)."""
+        return 0.0
+
+    def _close_pipes(self) -> None:
+        pass
+
     def stop(self, grace: float = 10.0) -> None:
-        """Ask the worker to exit, then SIGTERM and SIGKILL its process group, and reap it. Raises
+        """Ask the child to exit, then SIGTERM and SIGKILL its process group, and reap it. Raises
         WorkerError("unreaped") if it is still there after SIGKILL (its GPU memory may still be held)."""
         proc = self.proc
         if proc is None:
             return
         if self._exit_status() is None:
-            try:  # a worker that does not read its input (full pipe) goes straight on to the signals
-                self.send({"type": "shutdown"}, timeout=min(grace, 1.0))
-            except WorkerError:
-                pass
-            try:
-                proc.stdin.close()
-            except OSError:
-                pass
-            for sig, wait in ((None, grace), (signal.SIGTERM, min(grace, 5.0)), (signal.SIGKILL, 10.0)):
+            polite = self._ask_exit(grace)
+            for sig, wait in ((None, polite), (signal.SIGTERM, min(grace, 5.0)), (signal.SIGKILL, 10.0)):
                 if sig is not None:
                     self._kill_group(sig)
                 if self._wait_exit(wait):
                     break
             else:
                 raise WorkerError("unreaped", f"{self.name} (pid {proc.pid}) did not exit after SIGKILL")
-        # Whatever the worker started in its group (e.g. compiler subprocesses) goes with it. Safe: the
-        # worker is an unreaped zombie here, so its pid, the group id, is not reused yet.
+        # Whatever the child started in its group (e.g. compiler subprocesses) goes with it. Safe: the
+        # child is an unreaped zombie here, so its pid, the group id, is not reused yet.
         self._kill_group(signal.SIGKILL)
         proc.wait()
-        for f in (proc.stdin, proc.stdout):
-            try:
-                f.close()
-            except OSError:
-                pass
+        self._close_pipes()
         if self._drain is not None:
             self._drain.join(timeout=2)
         self.proc = None
@@ -160,6 +196,81 @@ class WorkerProcess:
             pass
         except PermissionError:
             self.proc.send_signal(sig)
+
+    # --- output --------------------------------------------------------------------------------------
+
+    def _drain_output(self) -> None:
+        stream = self._output()
+        try:
+            while True:
+                line = stream.readline(STDERR_LINE_BYTES)
+                if not line:
+                    break
+                # A progress bar redraws with \r: keep what it shows last.
+                text = line.decode("utf-8", "replace").rstrip().rsplit("\r", 1)[-1].strip()
+                if not text:
+                    continue
+                if self.tail_ignore is not None and self.tail_ignore.search(text):
+                    log.debug("[%s] %s", self.name, text)
+                    continue
+                self._tail.append(text)
+                log.log(self.output_log_level, "[%s] %s", self.name, text)
+        except (OSError, ValueError):
+            pass
+        finally:
+            try:
+                stream.close()
+            except OSError:
+                pass
+
+    def wait_output(self, timeout: float = 1.0) -> None:
+        """Let the last lines of a child that exited (often the reason) reach the tail."""
+        if self._drain is not None:
+            self._drain.join(timeout=timeout)
+
+    def stderr_tail(self, lines: int = 8) -> list[str]:
+        return list(self._tail)[-lines:]
+
+    def _stderr_note(self) -> str:
+        tail = self.stderr_tail()
+        return "; last output: " + " | ".join(t[-300:] for t in tail) if tail else ""
+
+
+class WorkerProcess(ChildProcess):
+    """A worker speaking the framed protocol: requests on its stdin, replies on its stdout, stderr drained."""
+
+    def __init__(self, argv: list[str], env: dict[str, str], name: str, cwd: Optional[str] = None):
+        super().__init__(argv, env, name, cwd)
+        self._buf = bytearray()
+
+    def _stdio(self) -> dict:
+        return {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
+
+    def _output(self):
+        return self.proc.stderr
+
+    def _started(self) -> None:
+        # Writes never block: send() waits for room with a deadline, so a worker that stops reading
+        # cannot hold the caller (the GPU scheduler thread) forever.
+        os.set_blocking(self.proc.stdin.fileno(), False)
+
+    def _ask_exit(self, grace: float) -> float:
+        try:  # a worker that does not read its input (full pipe) goes straight on to the signals
+            self.send({"type": "shutdown"}, timeout=min(grace, 1.0))
+        except WorkerError:
+            pass
+        try:
+            self.proc.stdin.close()
+        except OSError:
+            pass
+        return grace
+
+    def _close_pipes(self) -> None:
+        for f in (self.proc.stdin, self.proc.stdout):
+            try:
+                f.close()
+            except OSError:
+                pass
 
     # --- messages ----------------------------------------------------------------------------------
 
@@ -226,36 +337,6 @@ class WorkerProcess:
         if self.proc is not None:
             self._wait_exit(2.0)
             status = self._exit_status()
-        if self._drain is not None:  # let the last stderr lines (often the reason) reach the tail
-            self._drain.join(timeout=1)
+        self.wait_output()
         note = "" if status is None else f" ({status})"
         return WorkerError("exited", f"{self.name} {what}{note}{self._stderr_note()}")
-
-    # --- stderr --------------------------------------------------------------------------------------
-
-    def _drain_stderr(self) -> None:
-        stream = self.proc.stderr
-        try:
-            while True:
-                line = stream.readline(STDERR_LINE_BYTES)
-                if not line:
-                    break
-                # A progress bar redraws with \r: keep what it shows last.
-                text = line.decode("utf-8", "replace").rstrip().rsplit("\r", 1)[-1].strip()
-                if text:
-                    self._tail.append(text)
-                    log.info("[%s] %s", self.name, text)
-        except (OSError, ValueError):
-            pass
-        finally:
-            try:
-                stream.close()
-            except OSError:
-                pass
-
-    def stderr_tail(self, lines: int = 8) -> list[str]:
-        return list(self._tail)[-lines:]
-
-    def _stderr_note(self) -> str:
-        tail = self.stderr_tail()
-        return "; last output: " + " | ".join(t[-300:] for t in tail) if tail else ""

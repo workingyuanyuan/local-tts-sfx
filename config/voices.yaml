@@ -1,13 +1,16 @@
 # Voice registry. reference_audio paths are relative to the project root (or absolute).
-# transcript is optional (only needed for continuation mode, which v1 does not use).
+# transcript: exactly what is said in the recording; required for models with voice_needs_transcript
+# (fish-drama3), unused by MOSS.
 voices:
   demo_zh_female:
     description: 官方 demo 中文女聲（3.1 秒參考音檔）
     language: zh
     reference_audio: assets/voices/demo_zh_female.wav
-    models: [moss-tts-local-v1.5]
+    transcript: 太陽系八大行星之一。
+    models: [moss-tts-local-v1.5, fish-drama3]
   demo_en:
     description: 官方 demo 英文聲音（6.6 秒參考音檔）
     language: en
     reference_audio: assets/voices/demo_en.wav
-    models: [moss-tts-local-v1.5]
+    transcript: But I really can't complain about not having a normal college experience to you.
+    models: [moss-tts-local-v1.5, fish-drama3]
