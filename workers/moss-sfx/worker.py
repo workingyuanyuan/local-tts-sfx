@@ -214,6 +214,8 @@ def load_moss(args):
     def generate(prompt, seconds, seed, steps, cfg_scale, sigma_shift):
         audio = pipe(prompt=prompt, seconds=seconds, num_inference_steps=steps, cfg_scale=cfg_scale,
                      sigma_shift=sigma_shift, seed=seed, progress_bar_cmd=lambda it: it)
+        # Samples go back to the service, which encodes them. Not torchaudio.save / pipe.save_audio:
+        # they need torchcodec, which fails to load in this environment.
         return audio[0].float().cpu().numpy()
 
     def release():

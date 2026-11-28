@@ -476,6 +476,8 @@ class FishDrama3Adapter(Adapter):
                            "next job starts it again.", 500)
         max_frames = max(1, min(int(max_frames), self.max_new_tokens))
         s = self.sampling
+        # Only keys audio.cpp is known to read: it accepts unknown keys silently, so a mistyped or
+        # unsupported one would be ignored instead of failing.
         options: dict[str, Any] = {
             "max_tokens": max_frames, "text_chunk_size": self.text_chunk_size,
             "temperature": float(s.get("temperature", 1.0)), "top_p": float(s.get("top_p", 0.9)),
