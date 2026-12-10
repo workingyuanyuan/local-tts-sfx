@@ -31,6 +31,15 @@ def user_voices_dir() -> Path:
     return Path(data).expanduser() / "local-tts" / "voices"
 
 
+def user_cache_dir() -> Path:
+    """Persistent per-user cache (compiled kernels): LOCAL_TTS_CACHE_DIR, else $XDG_CACHE_HOME/local-tts
+    (~/.cache/local-tts)."""
+    raw = os.environ.get("LOCAL_TTS_CACHE_DIR")
+    if raw:
+        return Path(raw).expanduser()
+    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache").expanduser() / "local-tts"
+
+
 @dataclass
 class SegmentingConfig:
     max_segment_seconds: float = 30.0
