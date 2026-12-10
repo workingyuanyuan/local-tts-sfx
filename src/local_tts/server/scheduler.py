@@ -17,7 +17,7 @@ from typing import Any, Optional, Union
 
 from local_tts.audio import FORMATS, encode
 from local_tts.config import ServerConfig
-from local_tts.engine import ModelManager, SynthesisRequest, synthesize
+from local_tts.engine import Cancelled, ModelManager, SynthesisRequest, synthesize
 from local_tts.errors import TTSError
 from local_tts.sfx import SoundEffectRequest, generate_effects
 from local_tts.text import PAUSE_RE, estimate_seconds
@@ -139,32 +139,39 @@ class Scheduler:
             raise TTSError("unknown_job", f"Unknown or expired job '{job_id}'.", 404)
         return job
 
-    def cancel(self, job_id: str) -> tuple[Job, bool]:
-        """Cancel a job; returns (job, stopped_now). A queued job fails at once; a running one stops
-        before its next generation attempt (the segment being generated finishes first). Repeating
-        the call is harmless; a job that already finished otherwise cannot be cancelled."""
-        with self.cond:
-            job = self.jobs.get(job_id)
-            if job is None:
-                raise TTSError("unknown_job", f"Unknown or expired job '{job_id}'.", 404)
-            if job.status == "queued":
-                self.pending.remove(job)
-                err = TTSError("cancelled", "The job was cancelled before it started.", 409)
-                job.error, job.error_http_status, job.status = err.to_dict(), err.http_status, "failed"
-                job.finished = time.time()
-                job.cancel_requested = True
-                job.done.set()
-                log.info("job %s cancelled while queued", job_id)
-                return job, True
-            if job.status == "running":
-                if not job.cancel_requested:
-                    log.info("job %s: cancel requested while running", job_id)
-                job.cancel_requested = True
-                return job, False
-            if job.error is not None and job.error.get("code") == "cancelled":  # already cancelled
-                return job, True
-            raise TTSError("job_finished", f"Job '{job_id}' already {job.status}; nothing to cancel.", 409,
-                           job_status=job.status)
+    def cancel(self, job_id: str) -> tuple[dict[str, Any], bool]:
+        """Cancel a job; returns (snapshot, stopped_now), the snapshot taken under the same lock so it
+        shows the state the cancel acted on. A queued job fails at once; a running one stops before its
+        next generation attempt (the segment being generated finishes first) and then fails with code
+        "cancelled" however it ends (see _run). Repeating the call is harmless; a job that already
+        finished otherwise cannot be cancelled."""
+        with self.cond:  # an RLock: snapshot() takes it again
+            job, stopped = self._cancel(job_id)
+            return self.snapshot(job), stopped
+
+    def _cancel(self, job_id: str) -> tuple[Job, bool]:
+        """Caller holds the lock."""
+        job = self.jobs.get(job_id)
+        if job is None:
+            raise TTSError("unknown_job", f"Unknown or expired job '{job_id}'.", 404)
+        if job.status == "queued":
+            self.pending.remove(job)
+            err = TTSError("cancelled", "The job was cancelled before it started.", 409)
+            job.error, job.error_http_status, job.status = err.to_dict(), err.http_status, "failed"
+            job.finished = time.time()
+            job.cancel_requested = True
+            job.done.set()
+            log.info("job %s cancelled while queued", job_id)
+            return job, True
+        if job.status == "running":
+            if not job.cancel_requested:
+                log.info("job %s: cancel requested while running", job_id)
+            job.cancel_requested = True
+            return job, False
+        if job.error is not None and job.error.get("code") == "cancelled":  # already cancelled
+            return job, True
+        raise TTSError("job_finished", f"Job '{job_id}' already {job.status}; nothing to cancel.", 409,
+                       job_status=job.status)
 
     def unload(self) -> Optional[str]:
         """Unload the model now (returns its id, or None if none was loaded). Only when idle: the
@@ -408,6 +415,13 @@ class Scheduler:
             torch.cuda.empty_cache()
         with self.cond:
             job.finished = time.time()
+            # A cancel accepted while the job ran (DELETE answered 202) wins however the job ended: it
+            # may have arrived after the last check in the pipeline (e.g. while the audio was encoded).
+            # Decided under the lock cancel() takes, so no cancel can land between this and the status.
+            if job.cancel_requested and (error is None or error.code != "cancelled"):
+                if error is not None:
+                    log.info("job %s: cancelled; dropping its error %s", job.id, error.code)
+                error = Cancelled()
             if error is None and self._held_bytes() + size > self.cfg.max_result_bytes:
                 error = TTSError("results_full", f"The result ({size} bytes) does not fit in max_result_bytes "
                                  f"({self.cfg.max_result_bytes}) next to unexpired results; retry later.", 503,

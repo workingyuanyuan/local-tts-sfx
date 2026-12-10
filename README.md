@@ -273,7 +273,7 @@ Codex 另在 `~/.codex/config.toml` 的 `[mcp_servers.local-tts]` 設 `tool_time
 | POST | `/v1/sfx/jobs` | 音效工作（只有非同步），回傳 202；見「音效」 |
 | GET | `/v1/jobs` | 服務仍記得的工作摘要（最新的在前）：id、狀態、模型、聲音、格式、時間、進度、字數、文字開頭（80 字）、失敗時的 `error_code` |
 | GET | `/v1/jobs/{id}?wait=` | 工作狀態：queued／running／succeeded／failed、佇列位置、段落進度（開始生成時即有 `segments_total`）、`estimated_remaining_seconds`、結果中繼資料（含 `warnings`、`timeline`）或錯誤。`wait`（0–30 秒）為 long poll：工作結束、狀態或進度改變時立即回應，否則等滿 `wait` 秒 |
-| DELETE | `/v1/jobs/{id}` | 取消工作：排隊中 → 200，工作變為 failed（code `cancelled`）；執行中 → 202（`cancel_requested: true`），正在生成的那一段（或那一批）完成時即停止；重複取消 → 200；已完成 → 409 `job_finished` |
+| DELETE | `/v1/jobs/{id}` | 取消工作：排隊中 → 200，工作變為 failed（code `cancelled`）；執行中 → 202（`cancel_requested: true`），正在生成的那一段（或那一批）完成時即停止，之後一定以 failed（code `cancelled`）結束，即使當時已生成完畢或因其他錯誤失敗；重複取消 → 200；已完成 → 409 `job_finished` |
 | GET | `/v1/jobs/{id}/audio?clip=` | 取得完成工作的音訊；多片段工作必須以 `clip` 指定片段 id |
 
 請求本體（`/v1/audio/speech` 與 `/v1/jobs` 相同）：

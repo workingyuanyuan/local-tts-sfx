@@ -23,9 +23,9 @@ import json
 import shlex
 import sys
 
-from local_tts.client import (DEFAULT_URL, ClientError, Deadline, TTSClient, as_client_error, check_target, clip_paths,
-                              job_kind, pending, raise_job_error, resolve_output_dir, resolve_output_path, resumable,
-                              with_timeline)
+from local_tts.client import (DEFAULT_URL, ClientError, Deadline, TTSClient, as_client_error, cancel_outcome,
+                              check_target, clip_paths, job_kind, pending, raise_job_error, resolve_output_dir,
+                              resolve_output_path, resumable, with_timeline)
 
 EXIT_ERROR, EXIT_PENDING, EXIT_PARTIAL = 1, 3, 4
 
@@ -315,15 +315,15 @@ async def cmd_job(c: TTSClient, a) -> int:
 async def cmd_cancel(c: TTSClient, a) -> int:
     try:
         job = await c.cancel(a.job_id)
+        out = cancel_outcome(job)
     except ClientError as e:
         e.details.setdefault("job_id", a.job_id)
         raise
-    if job["status"] == "failed":
-        _print({"status": "cancelled", "job_id": a.job_id}, a.json, f"cancelled: job {a.job_id}")
+    if out["status"] == "cancelled":
+        _print(out, a.json, f"cancelled: job {a.job_id}")
     else:
         what = "sound effect" if job_kind(job) == "sfx" else "segment"
-        _print({"status": "cancelling", "job_id": a.job_id, "job_status": job["status"]}, a.json,
-               f"cancelling: job {a.job_id} stops when the {what} being generated finishes")
+        _print(out, a.json, f"cancelling: job {a.job_id} stops when the {what} being generated finishes")
     return 0
 
 

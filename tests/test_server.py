@@ -237,3 +237,50 @@ def test_batch_env_applies_only_to_adapters_that_can_batch(monkeypatch, tmp_path
     reg.models["plain-tts"].options["batch_size"] = 2
     with pytest.raises(ValueError, match="cannot generate in batches"):
         ModelManager(reg)
+
+
+def test_cancel_answer_and_outcome_agree_when_the_job_fails_meanwhile(client):
+    # The job fails (for its own reason) right as the cancel lands. The DELETE answer must show the
+    # state the cancel acted on (running, cancel requested; formerly the later failure under a 202,
+    # which clients reported as "cancelled"), and the accepted cancel decides how the job ends.
+    sched = client.app.state.scheduler
+    FAIL_GEN["on"] = True
+    jid = client.post("/v1/jobs", json={"input": "取消時失敗。"}).json()["id"]
+    wait_status(client, jid, {"running"})
+    original = type(sched).snapshot
+
+    def finish_then_snapshot(self, job):
+        GATE.set()
+        job.done.wait(1)  # the job cannot finish while the cancel holds the scheduler lock
+        return original(self, job)
+
+    sched.snapshot = finish_then_snapshot.__get__(sched)
+    try:
+        r = client.delete(f"/v1/jobs/{jid}")
+    finally:
+        del sched.snapshot
+    assert r.status_code == 202 and r.json()["status"] == "running" and r.json()["cancel_requested"] is True
+    j = wait_status(client, jid, {"failed", "succeeded"})
+    assert j["status"] == "failed" and j["error"]["code"] == "cancelled"
+
+
+def test_cancel_after_the_last_check_still_cancels(client, monkeypatch):
+    # A cancel that arrives after synthesis passed its last cancel check (here: while the audio is
+    # encoded) was answered 202 "fails with code cancelled"; the job formerly succeeded anyway.
+    from local_tts.server import scheduler as scheduler_module
+    sched = client.app.state.scheduler
+    GATE.set()
+    answers = []
+    real_encode = scheduler_module.encode
+
+    def cancel_then_encode(*args, **kw):
+        answers.append(sched.cancel(sched.running.id))
+        return real_encode(*args, **kw)
+
+    monkeypatch.setattr(scheduler_module, "encode", cancel_then_encode)
+    jid = client.post("/v1/jobs", json={"input": "編碼時取消。"}).json()["id"]
+    j = wait_status(client, jid, {"failed", "succeeded"})
+    assert j["status"] == "failed" and j["error"]["code"] == "cancelled"
+    (snapshot, stopped), = answers
+    assert not stopped and snapshot["status"] == "running" and snapshot["cancel_requested"] is True
+    assert client.delete(f"/v1/jobs/{jid}").status_code == 200  # repeating the cancel is harmless

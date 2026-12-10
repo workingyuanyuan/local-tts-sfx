@@ -21,8 +21,9 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
 
-from local_tts.client import (MCP_TOOLS, ClientError, Deadline, TTSClient, as_client_error, check_target, clip_paths,
-                              job_kind, pending, resolve_output_dir, resolve_output_path, resumable, with_timeline)
+from local_tts.client import (MCP_TOOLS, ClientError, Deadline, TTSClient, as_client_error, cancel_outcome,
+                              check_target, clip_paths, job_kind, pending, resolve_output_dir, resolve_output_path,
+                              resumable, with_timeline)
 
 MAX_WAIT = 240.0
 
@@ -437,21 +438,21 @@ async def _get_job(job_id, wait_seconds, output_path, overwrite, timeline, kind=
 async def _cancel(job_id) -> dict[str, Any]:
     try:
         job = await client.cancel(job_id)
+        out = cancel_outcome(job)
     except Exception as e:  # noqa: BLE001
         _forget(job_id, e)
         err = as_client_error(e).to_dict()
         err.setdefault("job_id", job_id)
-        if err["code"] in ("unknown_job", "job_finished"):
+        if err["code"] in ("unknown_job", "job_finished") or err.get("job_status") == "failed":
             err["recovery"] = "Nothing to cancel: the job is over or the service no longer has it."
         else:  # interrupted: the cancel may or may not have arrived
             err["recovery"] = ("Call cancel_speech_job again with the same job_id (repeating it is harmless). "
                                "Do not call get_speech_job or get_sound_effect_job: it would save the unwanted audio.")
         raise ToolError(json.dumps({"error": err}, ensure_ascii=False)) from None
-    if job["status"] == "failed":
-        return {"status": "cancelled", "job_id": job_id}
-    return {"status": "cancelling", "job_id": job_id, "job_status": job["status"],
-            "message": "The job stops as soon as the speech segment (or batch) or sound effect being "
-                       "generated finishes; nothing is written."}
+    if out["status"] == "cancelled":
+        return out
+    return out | {"message": "The job stops as soon as the speech segment (or batch) or sound effect being "
+                             "generated finishes; nothing is written."}
 
 
 async def _run(fn, *args) -> Any:
