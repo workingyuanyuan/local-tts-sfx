@@ -402,3 +402,18 @@ def test_pause_markers_stay_on_one_line():
     from local_tts.text import pause_values
     assert pause_values("Hello [pause\n\n1s] World") == [] and pause_values("a [pause 1.5 s] b") == [1.5]
     assert [s.text for s in split_text("A. [pause 1s] B.", 30, pause_boundaries=True)] == ["A.", "B."]
+
+
+def test_child_gets_a_private_persistent_jit_cache(make_adapter, monkeypatch, tmp_path):
+    """The release has no machine code for GPUs newer than sm_90: without a cache that keeps the JIT
+    result, every load recompiles its PTX (tens of seconds)."""
+    monkeypatch.delenv("CUDA_CACHE_PATH", raising=False)
+    monkeypatch.delenv("CUDA_CACHE_MAXSIZE", raising=False)
+    monkeypatch.setenv("LOCAL_TTS_CACHE_DIR", str(tmp_path / "cache"))
+    env = make_adapter()._env()
+    assert env["CUDA_CACHE_PATH"] == str(tmp_path / "cache" / "cuda-jit")
+    assert env["CUDA_CACHE_MAXSIZE"] == str(4 << 30)
+    monkeypatch.setenv("CUDA_CACHE_PATH", "/elsewhere")  # the machine's own choice wins
+    monkeypatch.setenv("CUDA_CACHE_MAXSIZE", "123")
+    env = make_adapter()._env()
+    assert (env["CUDA_CACHE_PATH"], env["CUDA_CACHE_MAXSIZE"]) == ("/elsewhere", "123")

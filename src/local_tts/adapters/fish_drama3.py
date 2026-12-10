@@ -31,7 +31,7 @@ import soundfile as sf
 
 from local_tts.adapters.base import Adapter, SegmentAudio
 from local_tts.adapters.sfx_worker import ChildProcess, WorkerError
-from local_tts.config import PROJECT_ROOT, VoiceEntry
+from local_tts.config import PROJECT_ROOT, VoiceEntry, user_cache_dir
 from local_tts.errors import TTSError
 
 log = logging.getLogger(__name__)
@@ -71,6 +71,7 @@ BIND_RE = re.compile(r"address already in use|could not bind|failed to bind|bind
 CPU_LAYERS_ENV = "LOCAL_TTS_DRAMA3_CPU_EXPERT_LAYERS"
 MAX_CPU_LAYERS = 40  # the backbone has 40 MoE layers
 BIND_ATTEMPTS = 3
+JIT_CACHE_BYTES = 4 << 30  # CUDA_CACHE_MAXSIZE: the driver's maximum
 # The child keeps only what a CUDA program needs: no tokens or keys of the service's environment.
 ENV_KEEP = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TZ")
 ENV_KEEP_PREFIXES = ("CUDA_", "NVIDIA_", "GGML_")
@@ -238,6 +239,11 @@ class FishDrama3Adapter(Adapter):
         libs = [str(d) for d in self.lib_dirs()]
         old = os.environ.get("LD_LIBRARY_PATH")
         env["LD_LIBRARY_PATH"] = os.pathsep.join(libs + ([old] if old else []))
+        # The release carries machine code only up to sm_90; newer GPUs JIT-compile its PTX at every load
+        # unless the result stays in the driver's cache. The shared default cache (~/.nv, 1 GiB) is often
+        # full and evicted by other programs, so audio.cpp gets its own, at the driver's 4 GiB maximum.
+        env.setdefault("CUDA_CACHE_PATH", str(user_cache_dir() / "cuda-jit"))
+        env.setdefault("CUDA_CACHE_MAXSIZE", str(JIT_CACHE_BYTES))
         return env
 
     def _write_config(self, weights: str, port: int) -> str:

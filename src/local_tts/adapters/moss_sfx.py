@@ -17,7 +17,7 @@ import numpy as np
 
 from local_tts.adapters.base import EffectAudio, SoundEffectAdapter
 from local_tts.adapters.sfx_worker import WorkerError, WorkerProcess, int_field, number_field
-from local_tts.config import PROJECT_ROOT
+from local_tts.config import PROJECT_ROOT, user_cache_dir
 from local_tts.errors import TTSError
 
 log = logging.getLogger(__name__)
@@ -29,9 +29,7 @@ SCRUB_ENV = ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "PYTHONSTARTUP", "PYTHON
 def compile_cache_dir() -> Path:
     """Persistent per-user cache for torch.compile kernels (Inductor and Triton), so warm starts are fast:
     LOCAL_TTS_CACHE_DIR, else $XDG_CACHE_HOME/local-tts (~/.cache/local-tts), + /torch-compile."""
-    raw = os.environ.get("LOCAL_TTS_CACHE_DIR")
-    base = Path(raw).expanduser() if raw else Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "local-tts"
-    return base / "torch-compile"
+    return user_cache_dir() / "torch-compile"
 
 
 def c_compiler() -> Optional[str]:
