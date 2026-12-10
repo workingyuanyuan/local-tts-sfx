@@ -863,3 +863,28 @@ def test_interrupted_cancel_says_retry_cancel(tts, monkeypatch):
     err = error_of(call("cancel_speech_job", job_id="j1"))
     assert err["job_id"] == "j1" and "cancel_speech_job again" in err["recovery"]
     assert "get_speech_job with" not in err["recovery"]
+
+
+def test_cancel_reports_cancelled_only_for_a_cancelled_job(tts, monkeypatch, capsys):
+    """A job that ended otherwise is never reported as cancelled (formerly any "failed" status was)."""
+    snapshots = {
+        "gone": {"id": "gone", "status": "failed", "error": {"code": "segment_failed", "message": "bad", "segment": 2}},
+        "done": {"id": "done", "status": "succeeded", "result": {}},
+        "stop": {"id": "stop", "status": "failed", "error": {"code": "cancelled", "message": "The job was cancelled."}},
+        "busy": {"id": "busy", "status": "running", "cancel_requested": True},
+    }
+
+    async def cancel(job_id):
+        return snapshots[job_id]
+    monkeypatch.setattr(tts, "cancel", cancel)
+    err = error_of(call("cancel_speech_job", job_id="gone"))
+    assert err["code"] == "segment_failed" and err["job_status"] == "failed" and err["segment"] == 2
+    assert "Nothing to cancel" in err["recovery"]
+    err = error_of(call("cancel_speech_job", job_id="done"))
+    assert err["code"] == "job_finished" and "Nothing to cancel" in err["recovery"]
+    assert call("cancel_speech_job", job_id="stop").structured_content == {"status": "cancelled", "job_id": "stop"}
+    assert call("cancel_speech_job", job_id="busy").structured_content["status"] == "cancelling"
+    assert cli.main(["cancel", "gone", "--json"]) == 1
+    assert json.loads(capsys.readouterr().err)["error"]["code"] == "segment_failed"
+    assert cli.main(["cancel", "busy", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"status": "cancelling", "job_id": "busy", "job_status": "running"}

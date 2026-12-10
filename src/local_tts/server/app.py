@@ -528,8 +528,8 @@ def build_app() -> FastAPI:
         strict_query(request)
         # 200: the job is over (failed with code "cancelled"). 202: it is running and fails with code
         # "cancelled" as soon as the generation in progress (one segment or one batch) returns.
-        job, stopped = scheduler.cancel(job_id)
-        return JSONResponse(scheduler.snapshot(job), status_code=200 if stopped else 202)
+        snapshot, stopped = scheduler.cancel(job_id)  # one lock: the job cannot finish in between
+        return JSONResponse(snapshot, status_code=200 if stopped else 202)
 
     @app.get("/v1/jobs/{job_id}/audio")
     def get_job_audio(job_id: str, request: Request, clip: Optional[str] = None):

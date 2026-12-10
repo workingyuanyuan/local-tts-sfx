@@ -233,6 +233,19 @@ def raise_job_error(job: dict) -> None:
         raise ClientError(err.pop("code"), err.pop("message"), job_id=job["id"], job_status="failed", **err)
 
 
+def cancel_outcome(job: dict[str, Any]) -> dict[str, Any]:
+    """What a cancel achieved, from the snapshot DELETE /v1/jobs/{id} returned: "cancelled" (failed with
+    code "cancelled") or "cancelling" (still running; it fails with that code when it stops). A job that
+    ended otherwise raises its own error (or job_finished), never passes for a cancelled one."""
+    if job["status"] in ("queued", "running"):
+        return {"status": "cancelling", "job_id": job["id"], "job_status": job["status"]}
+    if job["status"] == "failed" and (job.get("error") or {}).get("code") == "cancelled":
+        return {"status": "cancelled", "job_id": job["id"]}
+    raise_job_error(job)
+    raise ClientError("job_finished", f"Job '{job['id']}' already {job['status']}; nothing to cancel.",
+                      job_id=job["id"], job_status=job["status"])
+
+
 def pending(job: dict[str, Any]) -> dict[str, Any]:
     """A pending result. The estimate comes from the service, which measures this machine's speed."""
     return {"status": "pending", "job_id": job["id"], "job_status": job["status"],
