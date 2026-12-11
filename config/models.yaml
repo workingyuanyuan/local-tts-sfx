@@ -80,6 +80,11 @@ models:
     # memory, RTF ~0.63; 24 -> ~18 GB, RTF 0.51; 12 -> ~23 GB, RTF 0.43. The experts on the CPU need
     # about 17 GB of RAM at 40. Override per machine with LOCAL_TTS_DRAMA3_CPU_EXPERT_LAYERS (0-40).
     cpu_expert_layers: 40
+    # audio.cpp's performance preset: "off" or "cuda_perf" (fused MoE, device sampling; changes the sampled
+    # output). Pays off with most experts on the GPU: 8 CPU layers, RTF 0.42 -> 0.35; all 40 on the CPU,
+    # 0.72 -> 0.67 (docs/speed-report.md). Quote "off" (YAML reads a bare off as false). Override per machine
+    # with LOCAL_TTS_DRAMA3_PERF_MODE.
+    perf_mode: "off"
     # Tokens of text + reference + generated audio per request (fits a 30 s reference and a 30 s segment).
     context_length: 4096
     threads: auto   # CPU threads: the number of CPUs, at most 16

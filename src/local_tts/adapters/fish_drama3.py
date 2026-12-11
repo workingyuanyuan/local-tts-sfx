@@ -70,6 +70,10 @@ MISSING_LIB_RE = re.compile(r"error while loading shared libraries", re.IGNORECA
 BIND_RE = re.compile(r"address already in use|could not bind|failed to bind|bind\(\) failed", re.IGNORECASE)
 CPU_LAYERS_ENV = "LOCAL_TTS_DRAMA3_CPU_EXPERT_LAYERS"
 MAX_CPU_LAYERS = 40  # the backbone has 40 MoE layers
+PERF_MODE_ENV = "LOCAL_TTS_DRAMA3_PERF_MODE"
+# audio.cpp's fish_drama3.perf_mode. cuda_perf (fused MoE, device sampling...) changes the sampled codes:
+# measured ~1.2x faster with the experts on the GPU, little with them on the CPU (docs/speed-report.md).
+PERF_MODES = ("off", "cuda_perf")
 BIND_ATTEMPTS = 3
 JIT_CACHE_BYTES = 4 << 30  # CUDA_CACHE_MAXSIZE: the driver's maximum
 # The child keeps only what a CUDA program needs: no tokens or keys of the service's environment.
@@ -96,6 +100,13 @@ def cpu_expert_layers(model_id: str, value: Any, source: str) -> int:
     if not 0 <= n <= MAX_CPU_LAYERS:
         raise ValueError(f"model '{model_id}': cpu_expert_layers from {source} must be 0-{MAX_CPU_LAYERS}, got {n}")
     return n
+
+
+def perf_mode(model_id: str, value: Any, source: str) -> str:
+    if not isinstance(value, str) or value.strip() not in PERF_MODES:  # an unquoted YAML off is False
+        raise ValueError(f"model '{model_id}': perf_mode from {source} must be one of "
+                         f"{', '.join(PERF_MODES)} (a string), got {value!r}")
+    return value.strip()
 
 
 HEX_RE = re.compile(rb"[0-9A-Fa-f]{1,15}")
@@ -174,6 +185,9 @@ class FishDrama3Adapter(Adapter):
         env = os.environ.get(CPU_LAYERS_ENV)
         self.cpu_layers = (cpu_expert_layers(entry.id, env, CPU_LAYERS_ENV) if env is not None
                            else cpu_expert_layers(entry.id, o.get("cpu_expert_layers", MAX_CPU_LAYERS), "models.yaml"))
+        env = os.environ.get(PERF_MODE_ENV)
+        self.perf_mode = (perf_mode(entry.id, env, PERF_MODE_ENV) if env is not None
+                          else perf_mode(entry.id, o.get("perf_mode", "off"), "models.yaml"))
         self.context_length = int(o.get("context_length", 4096))
         threads = o.get("threads", "auto")
         self.threads = min(16, os.cpu_count() or 4) if threads == "auto" else int(threads)
@@ -256,6 +270,8 @@ class FishDrama3Adapter(Adapter):
                                     "fish_drama3.context_length": self.context_length},
             }],
         }
+        if self.perf_mode != "off":  # off is audio.cpp's default: leave it unsent
+            cfg["models"][0]["session_options"]["fish_drama3.perf_mode"] = self.perf_mode
         path = os.path.join(self.tmpdir, "server.json")
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as f:
@@ -580,6 +596,7 @@ class FishDrama3Adapter(Adapter):
             "runtime": "audio.cpp", "installed": installed, "weights_cached": self.weights_path() is not None,
             "pid": proc.pid if proc is not None else None,
             "cpu_expert_layers": self.cpu_layers, "cpu_expert_layers_env": CPU_LAYERS_ENV,
+            "perf_mode": self.perf_mode, "perf_mode_env": PERF_MODE_ENV,
             "context_length": self.context_length, "sample_rate": SAMPLE_RATE, "channels": 1,
         }
         if not installed:

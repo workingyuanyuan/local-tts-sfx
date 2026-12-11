@@ -38,6 +38,7 @@ def make_adapter(monkeypatch, tmp_path):
     monkeypatch.setenv("FAKE_AC_LOG", str(tmp_path / "requests.jsonl"))
     monkeypatch.setenv("FAKE_AC_COUNTER", str(tmp_path / "bind-counter"))
     monkeypatch.delenv(fish_drama3.CPU_LAYERS_ENV, raising=False)
+    monkeypatch.delenv(fish_drama3.PERF_MODE_ENV, raising=False)
     runtime = tmp_path / "runtime"
     (runtime / ".venv/lib/python3.12/site-packages/nvidia/cublas/lib").mkdir(parents=True)
     weights = tmp_path / "m.gguf"
@@ -215,6 +216,26 @@ def test_cpu_expert_layers_override(make_adapter, monkeypatch):
         monkeypatch.setenv(fish_drama3.CPU_LAYERS_ENV, bad)
         with pytest.raises(ValueError, match="cpu_expert_layers"):
             make_adapter()
+
+
+def test_perf_mode_option_and_override(make_adapter, monkeypatch):
+    """off (the default) is not sent; cuda_perf is a session option. The machine's variable beats models.yaml,
+    and a bad value (an unquoted YAML off arrives as False) is an error, not a silent default."""
+    assert make_adapter().perf_mode == "off"
+    a = make_adapter(perf_mode="cuda_perf")
+    a.load()
+    sent = json.loads(Path(a.tmpdir, "server.json").read_text())["models"][0]["session_options"]
+    assert sent["fish_drama3.perf_mode"] == "cuda_perf" and a.status()["perf_mode"] == "cuda_perf"
+    a.unload()
+    monkeypatch.setenv(fish_drama3.PERF_MODE_ENV, "off")
+    assert make_adapter(perf_mode="cuda_perf").perf_mode == "off"
+    for bad in ("fast", "", "CUDA_PERF"):
+        monkeypatch.setenv(fish_drama3.PERF_MODE_ENV, bad)
+        with pytest.raises(ValueError, match="perf_mode"):
+            make_adapter()
+    monkeypatch.delenv(fish_drama3.PERF_MODE_ENV)
+    with pytest.raises(ValueError, match="a string"):
+        make_adapter(perf_mode=False)
 
 
 def test_switching_models_stops_the_server(make_adapter, monkeypatch):

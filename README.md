@@ -198,10 +198,10 @@ Codex 另在 `~/.codex/config.toml` 的 `[mcp_servers.local-tts]` 設 `tool_time
 | 檔案 | 內容 |
 |---|---|
 | `config/server.yaml` | 監聽位址／埠（預設 `127.0.0.1:8765`）、佇列上限、閒置卸載秒數、工作保留時間、同步等待上限、切段參數、音效請求上限 `sfx:`（`max_prompt_chars` 2000、`max_clips` 100、`max_total_seconds` 300） |
-| `config/models.yaml` | 模型註冊表（`default`、`default_sfx`、每個模型的 `kind`（`tts` 預設／`sfx`）、adapter、HF revision、codec 精度、取樣參數、`batch_size`；音效模型另有 `worker`、`max_seconds`、`sample_rate`、`compile`、`load_timeout_seconds`、`generate_timeout_seconds`；Drama 3 另有權重的 `repo`／`revision`／`file`／`sha256`、`runtime`、`audiocpp`（版本、下載網址與 sha256）、`voice_needs_transcript`、`cpu_expert_layers`、`context_length`、`threads`、`max_new_tokens`、兩個逾時） |
+| `config/models.yaml` | 模型註冊表（`default`、`default_sfx`、每個模型的 `kind`（`tts` 預設／`sfx`）、adapter、HF revision、codec 精度、取樣參數、`batch_size`；音效模型另有 `worker`、`max_seconds`、`sample_rate`、`compile`、`load_timeout_seconds`、`generate_timeout_seconds`；Drama 3 另有權重的 `repo`／`revision`／`file`／`sha256`、`runtime`、`audiocpp`（版本、下載網址與 sha256）、`voice_needs_transcript`、`cpu_expert_layers`、`perf_mode`、`context_length`、`threads`、`max_new_tokens`、兩個逾時） |
 | `config/voices.yaml` | 聲音註冊表（名稱、描述、語言、參考音檔、`transcript` 逐字稿、相容模型） |
 
-環境變數：`LOCAL_TTS_CONFIG_DIR`（改用其他設定目錄）、`LOCAL_TTS_PORT`、`LOCAL_TTS_BATCH_SIZE`（覆寫能批次生成的語音模型的 `batch_size`；不能批次的模型，例如 `fish-drama3`，維持 1）、`LOCAL_TTS_DRAMA3_CPU_EXPERT_LAYERS`（0–40，覆寫 Drama 3 的 `cpu_expert_layers`）、`LOCAL_TTS_VOICES_DIR`（註冊聲音的目錄）、`LOCAL_TTS_SFX_COMPILE`（`0`／`1`，覆寫音效模型的 `compile`）、`LOCAL_TTS_CACHE_DIR`（torch.compile 的 Inductor／Triton 快取目錄的上層；預設 `$XDG_CACHE_HOME/local-tts`，即 `~/.cache/local-tts`，快取在其下的 `torch-compile/`，保留到下次載入，讓之後的暖機較快）。
+環境變數：`LOCAL_TTS_CONFIG_DIR`（改用其他設定目錄）、`LOCAL_TTS_PORT`、`LOCAL_TTS_BATCH_SIZE`（覆寫能批次生成的語音模型的 `batch_size`；不能批次的模型，例如 `fish-drama3`，維持 1）、`LOCAL_TTS_DRAMA3_CPU_EXPERT_LAYERS`（0–40，覆寫 Drama 3 的 `cpu_expert_layers`）、`LOCAL_TTS_DRAMA3_PERF_MODE`（`off`／`cuda_perf`，覆寫 Drama 3 的 `perf_mode`）、`LOCAL_TTS_VOICES_DIR`（註冊聲音的目錄）、`LOCAL_TTS_SFX_COMPILE`（`0`／`1`，覆寫音效模型的 `compile`）、`LOCAL_TTS_CACHE_DIR`（編譯結果快取的上層目錄；預設 `$XDG_CACHE_HOME/local-tts`，即 `~/.cache/local-tts`：音效模型 torch.compile 的 Inductor／Triton 快取在其下的 `torch-compile/`，Drama 3 的 CUDA JIT 快取在 `cuda-jit/`，保留到下次載入，讓之後的暖機較快）。
 
 批次生成：`batch_size`（預設 1，即關閉）大於 1 時，參考音色確定後，接下來最多 `batch_size` 段的第一次生成會放進同一次批次；每段仍各自做截斷、漏唸、偏短與持續發聲的判定，需要重試或切分的段落改為逐段處理。實測 B=4 約快 2.4 倍、B=8 約快 3.5 倍，顯存多約 0.7／1.6–2.1 GiB（`docs/batch-bench-report.md`）。批次因顯存不足失敗時，該工作其餘部分改為逐段生成，不會報錯。同一個 `seed` 只在相同 `batch_size` 下產生相同音訊。顯存充足的機器可不改 repo，用 systemd drop-in 設定：`systemctl --user edit local-tts`，加入 `[Service]` 與 `Environment=LOCAL_TTS_BATCH_SIZE=4`。
 
@@ -405,9 +405,9 @@ curl -s localhost:8765/v1/sfx/jobs -H 'Content-Type: application/json' \
 | 未指定 `voice` | 第一段 ≥ 3 秒的輸出當參考 | 同，參考是那一段的音訊 token（`vq_codes`）與文字 |
 | 批次生成 | `batch_size`／`LOCAL_TTS_BATCH_SIZE` | 不支援（永遠逐段） |
 
-**資源與設定**（`config/models.yaml`）：`cpu_expert_layers`（預設 40，0–40；放在 CPU 計算的 MoE 專家層數，可用 `LOCAL_TTS_DRAMA3_CPU_EXPERT_LAYERS` 覆寫）在 24 GB 筆電 GPU 上的實測：40 → 整卡顯存峰值約 10.5–12 GB、RTF 約 0.63–0.69；24 → 約 19 GB、0.51；12 → 23.7 GB（太接近上限）、0.43。數字越小越快、但用的顯存越多；顯存不足時回 `gpu_out_of_memory`，訊息會建議調高這個值。`context_length` 4096（足夠一個 30 秒參考加一段 30 秒的輸出）、`max_new_tokens` 2048（每段約 95 秒上限）、`threads`（預設為 CPU 數，最多 16）、`load_timeout_seconds` 600、`generate_timeout_seconds` 600。
+**資源與設定**（`config/models.yaml`）：`cpu_expert_layers`（預設 40，0–40；放在 CPU 計算的 MoE 專家層數，可用 `LOCAL_TTS_DRAMA3_CPU_EXPERT_LAYERS` 覆寫）在 24 GB 筆電 GPU 上的實測：40 → 整卡顯存峰值約 10.5–12 GB、RTF 約 0.63–0.69；24 → 約 19 GB、0.51；12 → 23.7 GB（太接近上限）、0.43。數字越小越快、但用的顯存越多；顯存不足時回 `gpu_out_of_memory`，訊息會建議調高這個值。之後以 30 秒段落、生成期間取樣的實測（`docs/speed-report.md`，加 `cuda_perf`）：20 → 整卡峰值約 20 GB、RTF 0.44；16 → 21.6 GB、0.40；8 → 24.1 GB，在服務中顯存不足崩潰過一次。峰值比載入後的用量高約 3 GB，選層數時要再留 2 GB 以上給其他程式。`perf_mode`（預設 `"off"`，或 `"cuda_perf"`；可用 `LOCAL_TTS_DRAMA3_PERF_MODE` 覆寫）是 audio.cpp 的效能預設組（fused MoE、裝置端取樣等），同一個 `seed` 的輸出會不同；專家層多在 GPU 時才明顯（8 層：RTF 0.42 → 0.35），全在 CPU 時只有 0.72 → 0.67。在 YAML 裡 `off` 要加引號，否則會被讀成布林值而報錯。`context_length` 4096（足夠一個 30 秒參考加一段 30 秒的輸出）、`max_new_tokens` 2048（每段約 95 秒上限）、`threads`（預設為 CPU 數，最多 16）、`load_timeout_seconds` 600、`generate_timeout_seconds` 600。
 
-**載入與執行**：載入時啟動 audio.cpp 伺服器子程序（只聽 127.0.0.1 的隨機埠，設定檔放在只有自己可讀的暫存目錄），等到模型可用；權重已在系統快取時約 12–20 秒。每次載入後的第一段多約 35 秒的暖機。卸載、閒置卸載與切換模型時結束並回收子程序；伺服器結束、無回應或回應異常時，該工作以 `model_runtime_failed`／`model_runtime_timeout` 失敗，下一個工作會重新啟動它。服務被強制結束時子程序也會跟著結束。
+**載入與執行**：載入時啟動 audio.cpp 伺服器子程序（只聽 127.0.0.1 的隨機埠，設定檔放在只有自己可讀的暫存目錄），等到模型可用；權重已在系統快取時約 5–15 秒。發行檔沒有新 GPU（sm_90 以後）的機器碼，第一次載入後的第一段要多約 40 秒編譯 CUDA kernel；結果存在服務專用的 JIT 快取（`LOCAL_TTS_CACHE_DIR` 下的 `cuda-jit/`，上限 4 GiB；機器自己設了 `CUDA_CACHE_PATH`／`CUDA_CACHE_MAXSIZE` 時以它為準），之後的載入就不再需要。卸載、閒置卸載與切換模型時結束並回收子程序；伺服器結束、無回應或回應異常時，該工作以 `model_runtime_failed`／`model_runtime_timeout` 失敗，下一個工作會重新啟動它。服務被強制結束時子程序也會跟著結束。
 
 ## 長文處理
 
