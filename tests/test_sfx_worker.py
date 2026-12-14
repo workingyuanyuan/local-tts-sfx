@@ -60,7 +60,11 @@ def test_generate_through_a_noisy_worker(make_adapter):
     assert 0.19 < np.abs(out.audio).max() <= 0.2
     full = a.generate("thirty seconds", seconds=30, seed=1, num_inference_steps=10, cfg_scale=2.0)
     assert full.audio.shape == (1, 30 * 48000)  # the largest result fits the payload bound
-    assert any("noise from generate" in line for line in a.worker.stderr_tail(40))  # stdout went to stderr
+    # stdout went to stderr. The drain thread can still be behind the reply on a loaded host: wait for it.
+    deadline = time.monotonic() + 10
+    while not any("noise from generate" in line for line in a.worker.stderr_tail(40)) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert any("noise from generate" in line for line in a.worker.stderr_tail(40))
     a.release_cache()
     assert a.loaded
     a.unload()
@@ -119,13 +123,16 @@ def test_hung_worker_times_out_and_is_killed(make_adapter, monkeypatch):
 ])
 def test_start_failures_are_clear_and_leave_the_manager_usable(make_adapter, monkeypatch, mode, code, text):
     monkeypatch.setenv("FAKE_SFX_MODE", mode)
-    a = make_adapter(load_timeout_seconds=1)
+    # Only never_ready is about the load limit; the other starts fail on their own, and the reload below
+    # must succeed. A 1 s limit there failed on a CPU-saturated host before Python had started the worker.
+    a = make_adapter(load_timeout_seconds=1 if mode == "never_ready" else OPTIONS["load_timeout_seconds"])
     mgr = _manager_with(a)
     with pytest.raises(TTSError) as e:
         mgr.acquire("sfx")
     assert e.value.code == code and text in e.value.message and "Failed to load model 'sfx'" in e.value.message
     assert mgr.current is None and a.worker is None  # stopped and reaped
     monkeypatch.setenv("FAKE_SFX_MODE", "ok")
+    a.load_timeout = OPTIONS["load_timeout_seconds"]
     assert mgr.acquire("sfx") is a and a.loaded
     mgr.unload()
 

@@ -3,6 +3,7 @@ import asyncio
 import json
 import os
 import shutil
+import socket
 import time
 
 import httpx
@@ -171,9 +172,13 @@ def test_mcp_lists(tts):
 
 
 def test_server_unreachable_is_reported(monkeypatch):
-    c = TTSClient("http://127.0.0.1:9")
-    monkeypatch.setattr(mcp_server, "client", c)
-    r = call("tts_status")
+    # A port bound but not listening refuses at once. A closed port is not enough: under WSL's mirrored
+    # networking a connection to a closed localhost port times out instead (server_timeout).
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        c = TTSClient(f"http://127.0.0.1:{s.getsockname()[1]}")
+        monkeypatch.setattr(mcp_server, "client", c)
+        r = call("tts_status")
     assert r.is_error and error_of(r)["code"] == "server_unreachable"
 
 
