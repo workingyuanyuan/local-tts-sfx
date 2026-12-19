@@ -392,8 +392,8 @@ class TTSClient:
             if last is not None and (last["status"] in ("succeeded", "failed") or deadline.expired()):
                 return last
             r = deadline.remaining()
-            # The server's answer must arrive before the deadline's grace runs out.
-            hold = LONG_POLL if r is None else max(0.0, min(LONG_POLL, r - MIN_REQUEST_SECONDS / 2))
+            # Let the server hold until the deadline. request_timeout reserves grace for the reply.
+            hold = LONG_POLL if r is None else min(LONG_POLL, r)
             sent = time.monotonic()
             try:
                 j = await self.job(job_id, timeout=deadline.request_timeout(hold + POLL_TIMEOUT), wait=hold)
@@ -407,9 +407,9 @@ class TTSClient:
                 on_progress(j)
             if j["status"] in ("succeeded", "failed") or deadline.expired():
                 return j
-            # A server without long polling answers at once: then poll at the old pace, never spin.
+            # Pace immediate replies even when the remaining hold rounds to zero on the wire.
             unchanged = prev is not None and (prev["status"], prev.get("progress")) == (j["status"], j.get("progress"))
-            if unchanged and time.monotonic() - sent < min(hold, poll) / 2:
+            if unchanged and time.monotonic() - sent < min(LONG_POLL, poll) / 2:
                 r = deadline.remaining()
                 await asyncio.sleep(poll if r is None else min(poll, r))
 

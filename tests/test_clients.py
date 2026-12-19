@@ -870,3 +870,32 @@ def test_cancel_reports_cancelled_only_for_a_cancelled_job(tts, monkeypatch, cap
     assert json.loads(capsys.readouterr().err)["error"]["code"] == "segment_failed"
     assert cli.main(["cancel", "busy", "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == {"status": "cancelling", "job_id": "busy", "job_status": "running"}
+
+
+@pytest.mark.parametrize("timeout", [1 / 256, 0.25, 1.25])
+def test_cli_wait_paces_immediate_replies_near_deadline(monkeypatch, capsys, timeout):
+    from types import SimpleNamespace
+
+    # Keep the event loop's own clock real. Each immediate response costs ~1 ms.
+    now, hits = 0.0, []
+
+    async def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    def reply(request):
+        nonlocal now
+        hits.append(request.url.params.get("wait"))
+        now += 1 / 1024
+        return httpx.Response(200, json={"id": "j", "status": "running"})
+
+    monkeypatch.setattr(client_module, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(client_module, "asyncio", SimpleNamespace(
+        sleep=sleep, timeout=asyncio.timeout, get_running_loop=asyncio.get_running_loop))
+    c = TTSClient("http://test", transport=httpx.MockTransport(reply))
+    monkeypatch.setattr(cli, "TTSClient", lambda url: c)
+    assert cli.main(["job", "j", "--wait", "--timeout", str(timeout), "--json"]) == cli.EXIT_PENDING
+    assert json.loads(capsys.readouterr().out)["status"] == "running"
+    assert 1 <= len(hits) <= 3 and now == timeout
+    if timeout == 0.25:
+        assert hits[0] == "0.25"  # A long-poll server can still report completion during the wait.
