@@ -50,9 +50,9 @@ def ref_text(ref):
     return None if ref is None else "".join(chr(int(c)) for c in ref[0, :4])
 
 
-def run(adapter, text, **cfg):
-    req = SynthesisRequest(model=adapter.entry, voice=None, text=text, language="zh")
-    return synthesize(adapter, req, SegmentingConfig(**cfg))
+def run(adapter, text, voice=None, cancelled=None, **cfg):
+    req = SynthesisRequest(model=adapter.entry, voice=voice, text=text, language="zh")
+    return synthesize(adapter, req, SegmentingConfig(**cfg), cancelled=cancelled)
 
 
 LONG = "第一句話在這裡，內容有一點長，需要好幾秒鐘才能唸完。" * 3
@@ -342,15 +342,10 @@ class BatchFake(FakeAdapter):
                 for t, m in zip(texts, max_frames)]
 
 
-def run_with(adapter, text, voice=None, cancelled=None, **cfg):
-    req = SynthesisRequest(model=adapter.entry, voice=voice, text=text, language="zh")
-    return synthesize(adapter, req, SegmentingConfig(**cfg), cancelled=cancelled)
-
-
 def test_batches_cover_first_attempts_and_match_serial_output():
-    serial = run_with(FakeAdapter(lambda t, i: "ok"), PARAS, voice=VOICE)
+    serial = run(FakeAdapter(lambda t, i: "ok"), PARAS, voice=VOICE)
     a = BatchFake(lambda t, i: "ok", 4)
-    batched = run_with(a, PARAS, voice=VOICE)
+    batched = run(a, PARAS, voice=VOICE)
     assert [len(b) for b in a.batches] == [4, 4]  # segment 8 is left alone (a batch of one is pointless)
     assert len(a.calls) == 9  # every segment generated exactly once
     assert np.array_equal(serial.audio, batched.audio) and serial.timeline == batched.timeline
@@ -367,9 +362,9 @@ def test_failed_batch_members_are_retried_and_split_like_single_generations():
                 return "short"
             return "ok"
         return f
-    serial = run_with(FakeAdapter(behaviour({})), PARAS, voice=VOICE)
+    serial = run(FakeAdapter(behaviour({})), PARAS, voice=VOICE)
     a = BatchFake(behaviour({}), 4)
-    batched = run_with(a, PARAS, voice=VOICE)
+    batched = run(a, PARAS, voice=VOICE)
     assert (batched.retries, batched.splits) == (serial.retries, serial.splits) == (1, 1)
     assert np.array_equal(serial.audio, batched.audio) and serial.timeline == batched.timeline
 
@@ -377,7 +372,7 @@ def test_failed_batch_members_are_retried_and_split_like_single_generations():
 def test_unvoiced_batches_start_after_the_reference_and_rerender_early_pieces():
     text = "標題。\n\n" + PARAS
     a = BatchFake(lambda t, i: "ok", 4)
-    res = run_with(a, text)
+    res = run(a, text)
     first_batch = a.batches[0]
     assert first_batch[0].startswith("第1段")  # title and segment 0 (the reference) were rendered alone
     assert [t for t, _ in a.calls].count("標題。") == 2  # the short title was re-rendered with the reference
@@ -387,17 +382,17 @@ def test_unvoiced_batches_start_after_the_reference_and_rerender_early_pieces():
 
 def test_out_of_memory_batch_falls_back_to_single_generations():
     a = BatchFake(lambda t, i: "ok", 4, batch_error=OutOfMemoryError("CUDA out of memory"))
-    res = run_with(a, PARAS, voice=VOICE)
+    res = run(a, PARAS, voice=VOICE)
     assert len(a.batches) == 1 and a.released == 1  # batching is switched off for the rest of the job
     assert len(a.calls) == 9 and res.batch_size == 1
-    one = run_with(BatchFake(lambda t, i: "ok", 4), "只有一段。", voice=VOICE)
+    one = run(BatchFake(lambda t, i: "ok", 4), "只有一段。", voice=VOICE)
     assert one.batch_size == 1  # nothing to batch
 
 
 def test_other_batch_errors_are_reported_with_the_segment():
     a = BatchFake(lambda t, i: "ok", 4, batch_error=RuntimeError("boom"))
     with pytest.raises(RuntimeError) as e:
-        run_with(a, PARAS, voice=VOICE)
+        run(a, PARAS, voice=VOICE)
     assert e.value.tts_segment == 0
 
 
@@ -410,13 +405,13 @@ def test_cancel_during_a_batch_discards_it():
             return super().generate_batch(*args, **kw)
     a = Cancelling(lambda t, i: "ok", 4)
     with pytest.raises(TTSError) as e:
-        run_with(a, PARAS, voice=VOICE, cancelled=lambda: flag["on"])
+        run(a, PARAS, voice=VOICE, cancelled=lambda: flag["on"])
     assert e.value.code == "cancelled" and len(a.batches) == 1
 
 
 def test_batch_size_one_never_batches():
     a = BatchFake(lambda t, i: "ok", 1)
-    run_with(a, PARAS, voice=VOICE)
+    run(a, PARAS, voice=VOICE)
     assert a.batches == []
 
 
@@ -467,7 +462,7 @@ def test_clips_batch_across_clips_and_match_single_jobs():
     assert [len(b) for b in a.batches] == [4, 2]  # one-segment clips still share batches
     assert res.clips is not None and res.audio.shape[1] == 0 and res.segments == 6
     for (cid, text), clip in zip(CLIPS, res.clips):
-        alone = run_with(FakeAdapter(lambda t, i: "ok"), text, voice=VOICE)
+        alone = run(FakeAdapter(lambda t, i: "ok"), text, voice=VOICE)
         assert clip.id == cid and clip.error is None and np.array_equal(clip.audio, alone.audio)
         assert clip.timeline == alone.timeline and clip.timeline[0]["start"] == 0.0
 

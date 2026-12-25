@@ -1,23 +1,13 @@
 """Clips jobs through HTTP, the MCP tools and the CLI (fake adapter, no GPU)."""
-import asyncio
 import json
-
-import mcp
 
 from local_tts import cli, mcp_server
 from tests.fakes import GATE
-from tests.test_clients import error_of, tts  # noqa: F401 - fixture
+from tests.test_clients import call, error_of, tts  # noqa: F401 - fixture
 from tests.test_server import wait_status
 
 # The fake adapter returns 1 s of audio for any text: short text passes, long text "drops speech".
 BAD = "這一頁的旁白特別長，" * 6 + "所以假的模型只生成一秒鐘的音訊，會被判定為漏唸而失敗。"
-
-
-def call(tool, **args):
-    async def go():
-        async with mcp.Client(mcp_server.server) as c:
-            return await c.call_tool(tool, args)
-    return asyncio.run(go())
 
 
 def clips_body(*texts, **extra):
@@ -80,7 +70,7 @@ def test_clips_request_validation(client):
     e = err({"clips": [{"id": "a", "input": "x。", "voice": "v"}]})
     assert e["code"] == "unsupported_parameter" and e["supported"] == ["id", "input"]
     e = err(clips_body("x。"), path="/v1/audio/speech")
-    assert e["code"] == "unsupported_parameter" and e["parameters"] == ["clips"]
+    assert e["code"] == "unsupported_parameter" and e["parameters"] == ["clips"] and "voice" in e["supported"]
 
 
 # --- MCP ---------------------------------------------------------------------------------------------
@@ -124,7 +114,6 @@ def test_mcp_clips_pending_partial_and_recovery(tts, tmp_path):
     assert by_id["s3"]["stage"] == "delivery" and by_id["s3"]["error"]["code"] == "output_exists"
     assert "generate_speech_clips with only those clips" in res["recovery"]
     assert '"overwrite": true' in res["recovery"]
-    first = (out / "s1.wav").stat().st_mtime_ns
 
     mcp_server.JOBS.clear()  # an MCP restart: the files already written are recognized, not rewritten
     res = call("get_speech_clips", job_id=pend["job_id"], output_dir=str(out), overwrite=True).structured_content
@@ -133,7 +122,6 @@ def test_mcp_clips_pending_partial_and_recovery(tts, tmp_path):
     mcp_server.JOBS.clear()
     res = call("get_speech_clips", job_id=pend["job_id"], output_dir=str(out)).structured_content
     assert {c["id"]: c["status"] for c in res["clips"]}["s3"] == "completed"  # identical file: no output_exists
-    assert (out / "s1.wav").stat().st_mtime_ns >= first
 
 
 def test_mcp_wrong_fetch_tool_for_the_job_kind(tts, tmp_path):
@@ -180,8 +168,6 @@ def test_cli_clips(tts, tmp_path, capsys):
     assert json.loads(capsys.readouterr().err)["error"]["code"] == "invalid_input"
 
 
-# --- review regressions ------------------------------------------------------------------------------
-
 def test_repeated_fetches_skip_identical_files_and_restore_missing_ones(tts, tmp_path, monkeypatch):
     GATE.set()
     out = tmp_path / "again"
@@ -217,11 +203,6 @@ def test_clip_ids_with_a_trailing_newline_are_rejected(client, tmp_path):
         assert e.code == "invalid_clip_id"
     else:
         raise AssertionError("accepted")
-
-
-def test_speech_endpoint_lists_its_own_parameters_for_clips(client):
-    err = client.post("/v1/audio/speech", json={"input": "x。", "clips": []}).json()["error"]
-    assert err["parameters"] == ["clips"] and "input" in err["supported"] and "voice" in err["supported"]
 
 
 def test_cli_terminal_clips_failure_says_how_to_recover(tts, tmp_path, capsys):

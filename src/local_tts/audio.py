@@ -38,9 +38,6 @@ def to_pcm16(audio: np.ndarray) -> bytes:
 
 
 def encode(audio: np.ndarray, sr: int, fmt: str) -> bytes:
-    if fmt not in FORMATS:
-        raise TTSError("unsupported_format", f"Unsupported response_format '{fmt}'.", 400,
-                       available=sorted(FORMATS))
     channels = audio.shape[0]
     if fmt == "wav":
         buf = io.BytesIO()

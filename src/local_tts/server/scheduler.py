@@ -151,9 +151,7 @@ class Scheduler:
 
     def _cancel(self, job_id: str) -> tuple[Job, bool]:
         """Caller holds the lock."""
-        job = self.jobs.get(job_id)
-        if job is None:
-            raise TTSError("unknown_job", f"Unknown or expired job '{job_id}'.", 404)
+        job = self.get(job_id)
         if job.status == "queued":
             self.pending.remove(job)
             err = TTSError("cancelled", "The job was cancelled before it started.", 409)
@@ -218,9 +216,6 @@ class Scheduler:
                 out.append(d)
             return out
 
-    def _model_loaded(self, model_id: str) -> bool:
-        return self.manager.loaded_model == model_id
-
     def _load_estimate(self, model: str) -> float:
         prior = DEFAULT_SFX_LOAD_SECONDS if self.manager.adapter(model).kind == "sfx" else DEFAULT_LOAD_SECONDS
         return self.load_seconds.get(model, prior)
@@ -279,25 +274,17 @@ class Scheduler:
         """Consistent view of a job (taken under the scheduler lock)."""
         with self.cond:
             req = job.request
-            if req.kind == "sfx":
-                d = {"id": job.id, "kind": "sfx", "status": job.status, "model": req.model.id,
-                     "format": req.response_format, "created": job.created, "started": job.started,
-                     "finished": job.finished,
-                     "progress": {"clips_done": job.segments_done, "clips_total": job.segments_total},
-                     "estimated_remaining_seconds": self._estimate(job)}
-                if not req.single:
-                    d["clips_total"] = len(req.clips)
-            else:
-                d = {
-                    "id": job.id, "kind": "tts", "status": job.status, "model": req.model.id,
-                    "voice": req.voice.name if req.voice else None,
-                    "format": req.response_format,
-                    "created": job.created, "started": job.started, "finished": job.finished,
-                    "progress": {"segments_done": job.segments_done, "segments_total": job.segments_total},
-                    "estimated_remaining_seconds": self._estimate(job),
-                }
-                if req.clips is not None:
-                    d["clips_total"] = len(req.clips)
+            sfx = req.kind == "sfx"
+            unit = "clips" if sfx else "segments"
+            d = {"id": job.id, "kind": req.kind, "status": job.status, "model": req.model.id,
+                 "format": req.response_format, "created": job.created, "started": job.started,
+                 "finished": job.finished,
+                 "progress": {f"{unit}_done": job.segments_done, f"{unit}_total": job.segments_total},
+                 "estimated_remaining_seconds": self._estimate(job)}
+            if not sfx:
+                d["voice"] = req.voice.name if req.voice else None
+            if (not req.single) if sfx else (req.clips is not None):
+                d["clips_total"] = len(req.clips)
             if job.cancel_requested:
                 d["cancel_requested"] = True
             if job.status == "queued":

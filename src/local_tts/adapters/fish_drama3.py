@@ -230,10 +230,6 @@ class FishDrama3Adapter(Adapter):
     def weights_path(self) -> Optional[str]:
         """The pinned GGUF in the Hugging Face cache (offline lookup), else None."""
         o = self.entry.options
-        if o.get("weights_path"):  # a local copy instead of the HF cache
-            p = Path(o["weights_path"]).expanduser()
-            p = p if p.is_absolute() else PROJECT_ROOT / p
-            return str(p) if p.is_file() else None
         try:
             from huggingface_hub import try_to_load_from_cache
             found = try_to_load_from_cache(o["repo"], o["file"], revision=o["revision"])
@@ -382,18 +378,12 @@ class FishDrama3Adapter(Adapter):
     def _stop_child(self) -> str:
         """Stop and reap the child (now, so its GPU memory is free). If it cannot be stopped it stays
         owned (the model stays current in the manager) and a later unload() tries again."""
-        self._ready = False
-        proc = self.proc
-        if proc is None:
-            return "It is stopped"
         try:
-            proc.stop(self.stop_grace)
-        except WorkerError as err:
-            log.error("%s: could not stop audio.cpp: %s", self.entry.id, err.message)
-            return (f"It could not be stopped ({err.message}); no other model loads until it is "
+            self.unload()
+        except RuntimeError as err:
+            log.error("%s: could not stop audio.cpp: %s", self.entry.id, err)
+            return (f"It could not be stopped ({err}); no other model loads until it is "
                     "(the next job or POST /v1/models/unload tries again)")
-        self.proc = None
-        self._drop_tmpdir()
         return "It is stopped"
 
     def _drop_tmpdir(self) -> None:

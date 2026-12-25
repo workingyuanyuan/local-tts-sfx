@@ -198,8 +198,6 @@ def _fold_pause_only(segments: list[Segment]) -> list[Segment]:
             out[-1].pause_after = (out[-1].pause_after or seg.pause_after) and not out[-1].paragraph_end
         else:
             carry += silence
-    if carry and out:
-        out[-1].trail_silence += carry
     return out
 
 
@@ -212,8 +210,6 @@ def _pause_pieces(paragraph: str) -> list[str]:
     rest = paragraph[pos:]
     if rest.strip() or not pieces:
         pieces.append(rest)
-    else:
-        pieces[-1] += rest
     return pieces
 
 

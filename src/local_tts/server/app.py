@@ -195,33 +195,38 @@ def build_app() -> FastAPI:
                 info["runtime"] = status
         return info
 
+    def check_options(body, adapter, given: list[str]) -> None:
+        unsupported = [f for f in given if f not in adapter.supported_options]
+        if unsupported:
+            raise TTSError("unsupported_parameter",
+                           f"Model '{adapter.entry.id}' does not support: {', '.join(unsupported)}.", 400,
+                           parameters=unsupported, supported=sorted(adapter.supported_options))
+        if body.response_format not in FORMATS:
+            raise TTSError("unsupported_format", f"Unsupported response_format '{body.response_format}'.", 400,
+                           available=sorted(FORMATS))
+
+    def check_clip_ids(ids: list[str]) -> None:
+        bad = [i for i in ids if not CLIP_ID_RE.fullmatch(i)]
+        if bad:
+            raise TTSError("invalid_clip_id", "Clip ids are 1-64 characters: letters, digits, '_', '-' or '.', "
+                           "starting with a letter or digit (they name the output files).", 400, ids=bad)
+        dup = sorted({i for i in ids if ids.count(i) > 1})
+        if dup:
+            raise TTSError("invalid_clip_id", f"Duplicate clip id(s): {', '.join(dup)}.", 400, ids=dup)
+
     def to_request(body: SpeechRequest) -> SynthesisRequest:
         entry = registry.resolve_model(body.model, kind="tts")
         voice = registry.resolve_voice(body.voice, entry.id)
         adapter = manager.adapter(entry.id)
         given = [f for f in EXTENSION_FIELDS if getattr(body, f) is not None]
-        unsupported = [f for f in given if f not in adapter.supported_options]
-        if unsupported:
-            raise TTSError("unsupported_parameter",
-                           f"Model '{entry.id}' does not support: {', '.join(unsupported)}.", 400,
-                           parameters=unsupported, supported=sorted(adapter.supported_options))
-        if body.response_format not in FORMATS:
-            raise TTSError("unsupported_format", f"Unsupported response_format '{body.response_format}'.", 400,
-                           available=sorted(FORMATS))
+        check_options(body, adapter, given)
         clips = getattr(body, "clips", None)
         if (body.input is None) == (clips is None):
             raise TTSError("invalid_request", "Give either input or clips.", 400)
         if clips is not None:
             if not 1 <= len(clips) <= MAX_CLIPS:
                 raise TTSError("invalid_request", f"clips must hold 1-{MAX_CLIPS} clips.", 400, max_clips=MAX_CLIPS)
-            ids = [c.id for c in clips]
-            bad = [i for i in ids if not CLIP_ID_RE.fullmatch(i)]
-            if bad:
-                raise TTSError("invalid_clip_id", "Clip ids are 1-64 characters: letters, digits, '_', '-' or '.', "
-                               "starting with a letter or digit (they name the output files).", 400, ids=bad)
-            dup = sorted({i for i in ids if ids.count(i) > 1})
-            if dup:
-                raise TTSError("invalid_clip_id", f"Duplicate clip id(s): {', '.join(dup)}.", 400, ids=dup)
+            check_clip_ids([c.id for c in clips])
             empty = [c.id for c in clips if not c.input.strip()]
             if empty:
                 raise TTSError("empty_input", f"Clip(s) with empty input: {', '.join(empty)}.", 400, clips=empty)
@@ -253,14 +258,7 @@ def build_app() -> FastAPI:
         lim = cfg.sfx
         given = [f for f in SFX_OPTION_FIELDS
                  if getattr(body, f) is not None or (f == "seed" and any(c.seed is not None for c in body.clips or []))]
-        unsupported = [f for f in given if f not in adapter.supported_options]
-        if unsupported:
-            raise TTSError("unsupported_parameter",
-                           f"Model '{entry.id}' does not support: {', '.join(unsupported)}.", 400,
-                           parameters=unsupported, supported=sorted(adapter.supported_options))
-        if body.response_format not in FORMATS:
-            raise TTSError("unsupported_format", f"Unsupported response_format '{body.response_format}'.", 400,
-                           available=sorted(FORMATS))
+        check_options(body, adapter, given)
         if body.cfg_scale is not None and not (math.isfinite(body.cfg_scale)
                                                and MIN_CFG_SCALE <= body.cfg_scale <= MAX_CFG_SCALE):
             raise TTSError("invalid_request", f"cfg_scale must be between {MIN_CFG_SCALE:g} and {MAX_CFG_SCALE:g}.",
@@ -271,14 +269,7 @@ def build_app() -> FastAPI:
             if not 1 <= len(body.clips) <= lim.max_clips:
                 raise TTSError("invalid_request", f"clips must hold 1-{lim.max_clips} clips.", 400,
                                max_clips=lim.max_clips)
-            ids = [c.id for c in body.clips]
-            bad = [i for i in ids if not CLIP_ID_RE.fullmatch(i)]
-            if bad:
-                raise TTSError("invalid_clip_id", "Clip ids are 1-64 characters: letters, digits, '_', '-' or '.', "
-                               "starting with a letter or digit (they name the output files).", 400, ids=bad)
-            dup = sorted({i for i in ids if ids.count(i) > 1})
-            if dup:
-                raise TTSError("invalid_clip_id", f"Duplicate clip id(s): {', '.join(dup)}.", 400, ids=dup)
+            check_clip_ids([c.id for c in body.clips])
             # A clip's seed is its own; otherwise the job seed + the clip's index; otherwise a random one.
             specs = [(c.id, c.prompt, c.seconds if c.seconds is not None else body.seconds,
                       c.seed if c.seed is not None else None if body.seed is None else body.seed + i)
@@ -337,26 +328,19 @@ def build_app() -> FastAPI:
             raise TTSError(error["code"], error["message"], http_status, job_id=job.id, **details)
         if status != "succeeded":
             raise TTSError("job_not_finished", f"Job '{job.id}' is {status}.", 409, job_status=status)
+        info = m if clip is None else next(c for c in m["clips"] if c["id"] == clip)
+        if info.get("status", "succeeded") != "succeeded":
+            raise TTSError("clip_failed", f"Clip '{clip}' failed: {info['error']['message']}", 409,
+                           job_id=job.id, clip=clip, clip_error=info["error"])
         if job.request.kind == "sfx":
-            info = m if clip is None else next(c for c in m["clips"] if c["id"] == clip)
-            if info.get("status", "succeeded") != "succeeded":
-                raise TTSError("clip_failed", f"Clip '{clip}' failed: {info['error']['message']}", 409,
-                               job_id=job.id, clip=clip, clip_error=info["error"])
             headers = {"X-TTS-Job-Id": job.id, "X-TTS-Kind": "sfx", "X-TTS-Model": quote(m["model"]),
                        "X-TTS-Duration": str(info["duration"]), "X-TTS-Sample-Rate": str(m["sample_rate"]),
                        "X-TTS-Channels": str(m["channels"]), "X-TTS-Seed": str(info["seed"])}
             return Response(audio, media_type=m["content_type"], headers=headers)
-        segments, duration = m["segments"], m["duration"]
-        if clip is not None:
-            info = next(c for c in m["clips"] if c["id"] == clip)
-            if info["status"] != "succeeded":
-                raise TTSError("clip_failed", f"Clip '{clip}' failed: {info['error']['message']}", 409,
-                               job_id=job.id, clip=clip, clip_error=info["error"])
-            segments, duration = info["segments"], info["duration"]
         headers = {  # names may be non-ASCII (registry keys), so they are percent-encoded
             "X-TTS-Job-Id": job.id, "X-TTS-Model": quote(m["model"]), "X-TTS-Voice": quote(m["voice"] or ""),
-            "X-TTS-Duration": str(duration), "X-TTS-Sample-Rate": str(m["sample_rate"]),
-            "X-TTS-Channels": str(m["channels"]), "X-TTS-Segments": str(segments),
+            "X-TTS-Duration": str(info["duration"]), "X-TTS-Sample-Rate": str(m["sample_rate"]),
+            "X-TTS-Channels": str(m["channels"]), "X-TTS-Segments": str(info["segments"]),
             "X-TTS-Language": quote(m["language"] or ""), "X-TTS-Retries": str(m["retries"]),
             "X-TTS-Splits": str(m["splits"]),
         }

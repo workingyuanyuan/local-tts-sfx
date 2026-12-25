@@ -36,7 +36,6 @@ class SoundEffectRequest:
     cfg_scale: Optional[float] = None
     # Attributes shared with speech requests, so job listings and voice checks treat both alike.
     voice: ClassVar[None] = None
-    language: ClassVar[None] = None
 
     @property
     def text(self) -> str:
@@ -76,8 +75,6 @@ def generate_effects(adapter: SoundEffectAdapter, req: SoundEffectRequest,
     """Generate every clip in order. A clip error in SFX_CLIP_ERRORS fails only that clip (all clips
     failing fails the job); any other error fails the job. `cancelled` is checked before each clip (the
     clip in progress finishes and is discarded). `clip_time` receives each clip's generation seconds."""
-    if not isinstance(adapter, SoundEffectAdapter):
-        raise TTSError("wrong_model_kind", f"Model '{req.model.id}' is not a sound-effect model.", 400)
     total = len(req.clips)
     if progress:
         progress(0, total)
@@ -88,7 +85,6 @@ def generate_effects(adapter: SoundEffectAdapter, req: SoundEffectRequest,
         name = None if req.single else clip.id
         res = EffectResult(clip.id, clip.seconds, clip.seed)
         t = time.perf_counter()
-        out = None
         try:
             out = adapter.generate(clip.prompt, seconds=clip.seconds, seed=clip.seed,
                                    num_inference_steps=req.num_inference_steps, cfg_scale=req.cfg_scale, clip=name)
@@ -111,13 +107,7 @@ def generate_effects(adapter: SoundEffectAdapter, req: SoundEffectRequest,
             res.generation_seconds = time.perf_counter() - t
             if clip_time:
                 clip_time(res.generation_seconds)
-            audio = np.asarray(out.audio, dtype=np.float32)
-            if audio.ndim != 2 or audio.shape[1] == 0 or out.sample_rate != adapter.sample_rate:
-                res.error = {"code": "sfx_invalid_output", "message": f"Clip '{clip.id}': the model returned "
-                             f"audio of shape {audio.shape} at {out.sample_rate} Hz.",
-                             **({} if name is None else {"clip": name})}
-            else:
-                res.audio = audio
+            res.audio = np.asarray(out.audio, dtype=np.float32)
         results.append(res)
         if progress:
             progress(i + 1, total)

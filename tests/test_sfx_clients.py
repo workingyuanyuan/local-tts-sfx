@@ -24,10 +24,6 @@ def frames(path: Path) -> tuple[int, int, int]:
         return w.getframerate(), w.getnchannels(), w.getnframes()
 
 
-def run(coro):
-    return asyncio.run(coro)
-
-
 # --- client library ---------------------------------------------------------------------------------
 
 def test_client_single_effect_and_clips(tts, tmp_path):
@@ -42,7 +38,7 @@ def test_client_single_effect_and_clips(tts, tmp_path):
         with pytest.raises(ClientError) as e:
             await tts.save(cj, tmp_path / "x.wav", False)
         return one, many, e.value
-    one, many, wrong = run(go())
+    one, many, wrong = asyncio.run(go())
     assert one["status"] == "completed" and one["kind"] == "sfx" and one["seed"] == 4
     assert one["seconds_requested"] == 1.5 and "voice" not in one and "segments" not in one
     assert frames(tmp_path / "door.wav") == (100, 1, 150)
@@ -258,21 +254,6 @@ def test_install_agent_rules_never_creates_or_touches_agents_md_without_blocks(t
     assert agents.read_text() == "mine\n" and not (agents.parent / "AGENTS.md.bak-local-tts").exists()
 
 
-@pytest.mark.parametrize("broken", ["<!-- local-tts-sfx:begin -->\nhalf\n",
-                                    "<!-- local-tts-sfx:end -->\nx\n<!-- local-tts-sfx:begin -->\n",
-                                    "<!-- local-tts:begin -->\n<!-- local-tts:begin -->\n<!-- local-tts:end -->\n"])
-def test_install_agent_rules_refuses_malformed_markers(tmp_path, broken):
-    home = tmp_path / "home"
-    agents = home / ".codex" / "AGENTS.md"
-    agents.parent.mkdir(parents=True)
-    agents.write_text("mine\n" + broken)
-    r = install(home)
-    assert r.returncode != 0 and "nothing was changed" in r.stderr
-    assert agents.read_text() == "mine\n" + broken
-
-
-# --- review regressions ------------------------------------------------------------------------------
-
 def snapshot(root: Path) -> dict[str, bytes]:
     return {str(p.relative_to(root)): (p.read_bytes() if p.is_file() else b"<dir>") for p in sorted(root.rglob("*"))}
 
@@ -280,7 +261,9 @@ def snapshot(root: Path) -> dict[str, bytes]:
 @pytest.mark.parametrize("broken", [
     # two well-formed pairs that overlap
     "<!-- local-tts:begin -->\na\n<!-- local-tts-sfx:begin -->\nb\n<!-- local-tts:end -->\nc\n<!-- local-tts-sfx:end -->\n",
-    "<!-- local-tts-sfx:begin -->\nhalf\n"])
+    "<!-- local-tts-sfx:begin -->\nhalf\n",
+    "<!-- local-tts-sfx:end -->\nx\n<!-- local-tts-sfx:begin -->\n",
+    "<!-- local-tts:begin -->\n<!-- local-tts:begin -->\n<!-- local-tts:end -->\n"])
 def test_install_refusal_leaves_home_untouched(tmp_path, broken):
     home = tmp_path / "home"
     agents = home / ".codex" / "AGENTS.md"

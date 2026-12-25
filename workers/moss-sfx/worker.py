@@ -32,8 +32,6 @@ import time
 import traceback
 
 MAX_HEADER_BYTES = 1 << 20
-# Requests carry no payload; a request header is small. Anything bigger is a protocol error.
-MAX_REQUEST_BYTES = 1 << 20
 
 
 class WorkerFailure(Exception):
@@ -67,13 +65,7 @@ def read_message(inp) -> dict:
     (size,) = struct.unpack(">I", _read_exact(inp, 4))
     if size > MAX_HEADER_BYTES:
         raise WorkerFailure("bad_request", f"header of {size} bytes")
-    header = json.loads(_read_exact(inp, size))
-    nbytes = int(header.get("nbytes", 0))
-    if nbytes:
-        if nbytes > MAX_REQUEST_BYTES:
-            raise WorkerFailure("bad_request", f"request payload of {nbytes} bytes")
-        _read_exact(inp, nbytes)
-    return header
+    return json.loads(_read_exact(inp, size))  # requests carry no payload
 
 
 def setup_channels():
@@ -179,11 +171,7 @@ def c_compiler() -> str | None:
 
 
 def resolve_weights(args) -> str:
-    """The model directory: --model-dir, else the pinned snapshot in the default HF cache. Never downloads."""
-    if args.model_dir:
-        if not os.path.isfile(os.path.join(args.model_dir, "model_index.json")):
-            raise WorkerFailure("weights_missing", f"No model files (model_index.json) in {args.model_dir}.")
-        return args.model_dir
+    """The model directory: the pinned snapshot in the default HF cache. Never downloads."""
     from huggingface_hub import snapshot_download
     try:
         return snapshot_download(args.repo, revision=args.revision, local_files_only=True)
@@ -233,20 +221,16 @@ def load_moss(args):
         log(f"compile warm-up took {warmup_seconds}s")
     info = {"sample_rate": int(pipe.sample_rate), "max_seconds": float(pipe.max_inference_seconds),
             "compile": bool(args.compile), "compile_note": note, "load_seconds": round(load_seconds, 2),
-            "warmup_seconds": warmup_seconds, "torch": torch.__version__,
-            "device": torch.cuda.get_device_name(0), "model_dir": model_dir}
+            "warmup_seconds": warmup_seconds}
     return generate, release, info
 
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--repo", help="Hugging Face repo id (weights are taken from the local cache only)")
-    p.add_argument("--revision", help="pinned revision of --repo")
-    p.add_argument("--model-dir", help="a local model directory instead of --repo/--revision")
+    p.add_argument("--repo", required=True, help="Hugging Face repo id (weights are taken from the local cache only)")
+    p.add_argument("--revision", required=True, help="pinned revision of --repo")
     p.add_argument("--compile", type=int, choices=(0, 1), default=1)
     args = p.parse_args(argv)
-    if not args.model_dir and not (args.repo and args.revision):
-        p.error("give --model-dir, or --repo and --revision")
     args.compile = bool(args.compile)
     inp, out = setup_channels()
     return serve(inp, out, lambda: load_moss(args))

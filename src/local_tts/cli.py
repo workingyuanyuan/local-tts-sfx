@@ -117,27 +117,32 @@ async def cmd_sfx(c: TTSClient, a) -> int:
     return await _finish_single(c, a, job, path, deadline, "tts sfx")
 
 
-async def _finish_single(c: TTSClient, a, job: dict, path, deadline: Deadline, command: str) -> int:
-    """Wait for a submitted one-audio job (speech or sound effect) and save it, or say how to resume."""
-    fetch = _fetch_command(a, job["id"], path)
+async def _finish_single(c: TTSClient, a, job: dict, path, deadline: Deadline, command: str,
+                         clips: bool = False) -> int:
+    """Wait for a submitted job (speech or sound effects) and save it, or say how to resume. `path` is the
+    audio file, or with `clips` the directory of the clips."""
+    fetch, key = _fetch_command(a, job["id"], path, clips=clips), "output_dir" if clips else "output_path"
     try:
         if not a.no_wait:
             job = await c.wait(job["id"], deadline, last=job, on_progress=_progress(a.quiet or a.json))
         if job["status"] in ("queued", "running"):
-            pend = pending(job) | {"output_path": str(path), "fetch_command": fetch}
+            pend = pending(job) | {key: str(path), "fetch_command": fetch}
             _print(pend, a.json, f"pending: job {job['id']} ({job['status']}); fetch later with:\n  {fetch}")
             return EXIT_PENDING
-        r = await c.save(job, path, a.overwrite)
+        r = await (c.save_clips if clips else c.save)(job, path, a.overwrite)
     except Exception as e:  # noqa: BLE001 - the job exists: say how to recover instead of resubmitting
         err = as_client_error(e)
         err.details.setdefault("job_id", job["id"])
-        err.details["output_path"] = str(path)
+        err.details[key] = str(path)
         if resumable(err):  # a failed or forgotten job cannot be fetched, only resubmitted
             err.details["fetch_command"] = fetch
         else:
             err.details["recovery"] = ("The job failed or the service no longer has it; fetching cannot help. Fix the "
-                                       f"cause if there is one and run {command} again.")
+                                       f"cause if there is one and run {command} again"
+                                       + (" (only the clips still needed)." if clips else "."))
         raise err from None
+    if clips:
+        return _show_clips(_clips_recovery(r, a, job["id"], path), a)
     _show_result(r, a)
     return 0
 
@@ -186,32 +191,8 @@ def _show_clips(r: dict, a) -> int:
     return 0 if r["status"] == "completed" else EXIT_PARTIAL
 
 
-def _read_clips(source: str) -> list[tuple[str, str]]:
-    raw = sys.stdin.buffer.read() if source == "-" else open(source, "rb").read()
-    try:
-        data = json.loads(raw.decode("utf-8"))
-        clips = [(str(c["id"]), str(c["text"])) for c in data]
-    except (UnicodeDecodeError, ValueError, KeyError, TypeError) as e:
-        raise ClientError("invalid_input", f"{source}: expected a JSON list of {{\"id\": ..., \"text\": ...}} "
-                          f"({type(e).__name__}: {e}).") from None
-    if not clips:
-        raise ClientError("invalid_input", f"{source}: no clips.")
-    return clips
-
-
-async def cmd_clips(c: TTSClient, a) -> int:
-    clips = _read_clips(a.file)
-    directory = resolve_output_dir(a.dir)
-    fmt = a.format or "wav"
-    for path in clip_paths(directory, [i for i, _ in clips], fmt).values():
-        check_target(path, a.overwrite)
-    deadline = Deadline(a.timeout)
-    job = await c.submit(None, clips=clips, model=a.model, voice=a.voice, language=a.language, fmt=fmt,
-                         seed=a.seed, deadline=deadline)
-    return await _finish_clips(c, a, job, directory, deadline, "tts clips")
-
-
-def _read_sfx_clips(source: str) -> list[dict]:
+def _read_clips(source: str, field: str, optional: tuple[str, ...] = ()) -> list[dict]:
+    """The clips of a JSON file ("-" = stdin): each has an id and `field`, and may have the `optional` ones."""
     raw = sys.stdin.buffer.read() if source == "-" else open(source, "rb").read()
     try:
         data = json.loads(raw.decode("utf-8"))
@@ -219,22 +200,34 @@ def _read_sfx_clips(source: str) -> list[dict]:
             raise TypeError("not a list")
         clips = []
         for c in data:
-            unknown = sorted(set(c) - {"id", "prompt", "seconds", "seed"})
+            unknown = sorted(set(c) - {"id", field, *optional})
             if unknown:
                 raise ClientError("invalid_input", f"{source}: unsupported clip field(s) {', '.join(unknown)}; "
-                                  "a clip has id, prompt, seconds and seed.", parameters=unknown)
-            clips.append({"id": str(c["id"]), "prompt": str(c["prompt"]), "seconds": c.get("seconds"),
-                          "seed": c.get("seed")})
+                                  f"a clip has {', '.join(('id', field, *optional))}.", parameters=unknown)
+            clips.append({"id": str(c["id"]), field: str(c[field])} | {k: c.get(k) for k in optional})
     except (UnicodeDecodeError, ValueError, KeyError, TypeError) as e:
-        raise ClientError("invalid_input", f"{source}: expected a JSON list of {{\"id\": ..., \"prompt\": ..., "
-                          f"\"seconds\"?: ..., \"seed\"?: ...}} ({type(e).__name__}: {e}).") from None
+        shape = ", ".join([f'"{k}": ...' for k in ("id", field)] + [f'"{k}"?: ...' for k in optional])
+        raise ClientError("invalid_input", f"{source}: expected a JSON list of {{{shape}}} "
+                          f"({type(e).__name__}: {e}).") from None
     if not clips:
         raise ClientError("invalid_input", f"{source}: no clips.")
     return clips
 
 
+async def cmd_clips(c: TTSClient, a) -> int:
+    clips = [(x["id"], x["text"]) for x in _read_clips(a.file, "text")]
+    directory = resolve_output_dir(a.dir)
+    fmt = a.format or "wav"
+    for path in clip_paths(directory, [i for i, _ in clips], fmt).values():
+        check_target(path, a.overwrite)
+    deadline = Deadline(a.timeout)
+    job = await c.submit(None, clips=clips, model=a.model, voice=a.voice, language=a.language, fmt=fmt,
+                         seed=a.seed, deadline=deadline)
+    return await _finish_single(c, a, job, directory, deadline, "tts clips", clips=True)
+
+
 async def cmd_sfx_clips(c: TTSClient, a) -> int:
-    clips = _read_sfx_clips(a.file)
+    clips = _read_clips(a.file, "prompt", ("seconds", "seed"))
     directory = resolve_output_dir(a.dir)
     fmt = a.format or "wav"
     for path in clip_paths(directory, [x["id"] for x in clips], fmt).values():
@@ -242,31 +235,7 @@ async def cmd_sfx_clips(c: TTSClient, a) -> int:
     deadline = Deadline(a.timeout)
     job = await c.submit_sfx(None, clips=clips, seconds=a.seconds, model=a.model, fmt=fmt, seed=a.seed,
                              num_inference_steps=a.steps, cfg_scale=a.cfg_scale, deadline=deadline)
-    return await _finish_clips(c, a, job, directory, deadline, "tts sfx-clips")
-
-
-async def _finish_clips(c: TTSClient, a, job: dict, directory, deadline: Deadline, command: str) -> int:
-    """Wait for a submitted clips job (speech or sound effects) and write its clips, or say how to resume."""
-    fetch = _fetch_command(a, job["id"], directory, clips=True)
-    try:
-        if not a.no_wait:
-            job = await c.wait(job["id"], deadline, last=job, on_progress=_progress(a.quiet or a.json))
-        if job["status"] in ("queued", "running"):
-            pend = pending(job) | {"output_dir": str(directory), "fetch_command": fetch}
-            _print(pend, a.json, f"pending: job {job['id']} ({job['status']}); fetch later with:\n  {fetch}")
-            return EXIT_PENDING
-        r = await c.save_clips(job, directory, a.overwrite)
-    except Exception as e:  # noqa: BLE001 - the job exists: say how to recover instead of resubmitting
-        err = as_client_error(e)
-        err.details.setdefault("job_id", job["id"])
-        err.details["output_dir"] = str(directory)
-        if resumable(err):
-            err.details["fetch_command"] = fetch
-        else:
-            err.details["recovery"] = ("The job failed or the service no longer has it; fetching cannot help. Fix the "
-                                       f"cause if there is one and run {command} again (only the clips still needed).")
-        raise err from None
-    return _show_clips(_clips_recovery(r, a, job["id"], directory), a)
+    return await _finish_single(c, a, job, directory, deadline, "tts sfx-clips", clips=True)
 
 
 async def cmd_job(c: TTSClient, a) -> int:

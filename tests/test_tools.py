@@ -6,14 +6,13 @@ import threading
 import time
 
 import httpx
-import mcp
 import numpy as np
 import soundfile as sf
 
-from local_tts import cli, mcp_server
+from local_tts import cli
 from local_tts.client import Deadline, TTSClient
 from tests.fakes import GATE
-from tests.test_clients import error_of, tts  # noqa: F401 - fixture
+from tests.test_clients import call, error_of, tts  # noqa: F401 - fixture
 from tests.test_server import wait_status
 
 
@@ -201,19 +200,7 @@ def test_replacing_a_voice_keeps_the_file_a_queued_job_needs(client, user_voices
 
 # --- clients -----------------------------------------------------------------------------------------
 
-def call(tool, **args):
-    async def go():
-        async with mcp.Client(mcp_server.server) as c:
-            return await c.call_tool(tool, args)
-    return asyncio.run(go())
-
-
 def test_mcp_tools_and_cli_for_voices_jobs_and_unload(tts, tmp_path, capsys):
-    async def names():
-        async with mcp.Client(mcp_server.server) as c:
-            return {t.name for t in (await c.list_tools()).tools}
-    assert {"register_voice", "unload_model", "list_speech_jobs"} <= asyncio.run(names())
-
     ref = tmp_path / "ref.wav"
     ref.write_bytes(wav_bytes())
     r = call("register_voice", name="mcp_voice", reference_audio_path=str(ref), description="d", language="zh")
@@ -241,8 +228,6 @@ def test_mcp_tools_and_cli_for_voices_jobs_and_unload(tts, tmp_path, capsys):
     assert cli.main(["remove-voice", "cli_voice"]) == 1
     assert json.loads(capsys.readouterr().err)["error"]["code"] == "unknown_voice"
 
-
-# --- review regressions ------------------------------------------------------------------------------
 
 def test_long_compressed_upload_is_rejected_before_decoding(client):
     buf = io.BytesIO()

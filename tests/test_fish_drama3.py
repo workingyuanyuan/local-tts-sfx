@@ -22,6 +22,7 @@ from local_tts.engine import ModelManager, SynthesisRequest, synthesize
 from local_tts.errors import TTSError
 from local_tts.text import split_text
 from tests.test_sfx_worker import gone
+from tests.test_tools import wav_bytes
 from tests import fakes
 
 FAKE = Path(__file__).with_name("fake_audiocpp_server.py")
@@ -47,7 +48,8 @@ def make_adapter(monkeypatch, tmp_path):
 
     def make(model_id="fish-drama3", **options):
         a = FishDrama3Adapter(ModelEntry(model_id, "fish_drama3", "",
-                                         OPTIONS | {"runtime": str(runtime), "weights_path": str(weights)} | options))
+                                         OPTIONS | {"runtime": str(runtime)} | options))
+        a.weights_path = lambda: str(weights)
         a.server, a.command, a.stop_grace = Path(sys.executable), [sys.executable, str(FAKE)], 1.0
         made.append(a)
         return a
@@ -172,7 +174,8 @@ def test_missing_runtime_and_weights(make_adapter, tmp_path):
     with pytest.raises(TTSError) as e:
         a.load()
     assert e.value.code == "model_not_installed" and e.value.details["install_command"] == "scripts/install_fish_drama3.sh"
-    b = make_adapter(weights_path=str(tmp_path / "absent.gguf"))
+    b = make_adapter()
+    b.weights_path = lambda: None
     with pytest.raises(TTSError) as e:
         b.load()
     assert e.value.code == "model_weights_missing" and "hf download Org/Drama m.gguf" in e.value.details["download_command"]
@@ -294,12 +297,6 @@ def test_budget_floor_is_ten_seconds():
 
 # --- server rules (fake adapters; see tests/fakes.py) --------------------------------------------------
 
-def wav(seconds=4.0, sr=16000) -> bytes:
-    buf = io.BytesIO()
-    sf.write(buf, (0.2 * np.sin(np.arange(int(seconds * sr)) / 7)).astype(np.float32), sr, format="WAV")
-    return buf.getvalue()
-
-
 def test_language_and_markup_rejected_for_drama3(client):
     r = client.post("/v1/audio/speech", json={"model": "fish-drama3", "input": "你好。", "language": "zh"})
     assert r.status_code == 400 and r.json()["error"]["code"] == "unsupported_parameter"
@@ -318,7 +315,7 @@ def test_language_and_markup_rejected_for_drama3(client):
 
 
 def test_register_voice_transcript_rules(client, user_voices):
-    put = lambda name, **q: client.put(f"/v1/voices/{name}", params=q, content=wav())  # noqa: E731
+    put = lambda name, **q: client.put(f"/v1/voices/{name}", params=q, content=wav_bytes())  # noqa: E731
     r = put("plain", language="zh")
     assert r.status_code == 201 and r.json()["models"] == ["moss-tts-local-v1.5"]
     assert r.json()["skipped_models"] == [{"model": "fish-drama3",
@@ -350,7 +347,7 @@ def test_register_voice_transcript_rules(client, user_voices):
 def test_voices_file_needs_transcript_for_drama3(monkeypatch, tmp_path):
     from local_tts import config as config_module
     (tmp_path / "models.yaml").write_text(fakes.models_yaml())
-    (tmp_path / "ref.wav").write_bytes(wav())
+    (tmp_path / "ref.wav").write_bytes(wav_bytes())
     (tmp_path / "voices.yaml").write_text(
         f"voices:\n  v:\n    reference_audio: {tmp_path / 'ref.wav'}\n    models: [fish-drama3]\n")
     monkeypatch.setattr(config_module, "CONFIG_DIR", tmp_path)

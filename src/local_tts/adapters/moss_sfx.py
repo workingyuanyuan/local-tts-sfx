@@ -26,12 +26,6 @@ log = logging.getLogger(__name__)
 SCRUB_ENV = ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "PYTHONSTARTUP", "PYTHONSAFEPATH")
 
 
-def compile_cache_dir() -> Path:
-    """Persistent per-user cache for torch.compile kernels (Inductor and Triton), so warm starts are fast:
-    LOCAL_TTS_CACHE_DIR, else $XDG_CACHE_HOME/local-tts (~/.cache/local-tts), + /torch-compile."""
-    return user_cache_dir() / "torch-compile"
-
-
 def c_compiler() -> Optional[str]:
     """What the worker will find (it decides for itself; this is for status before a load)."""
     cc = os.environ.get("CC")
@@ -55,7 +49,6 @@ class MossSoundEffectAdapter(SoundEffectAdapter):
         self.stop_grace = 10.0  # seconds a stopping worker gets to exit before SIGTERM / SIGKILL
         self.worker: Optional[WorkerProcess] = None
         self.ready: Optional[dict[str, Any]] = None  # the worker's ready message while loaded
-        self._broken = False  # the worker failed as a whole; unload() still has to reap it
         self._next_id = 0
 
     # --- installation ------------------------------------------------------------------------------
@@ -69,10 +62,7 @@ class MossSoundEffectAdapter(SoundEffectAdapter):
 
     def download_command(self) -> str:
         o = self.entry.options
-        cmd = f"uvx --from huggingface_hub hf download {o['repo']} --revision {o['revision']}"
-        if o.get("model_dir"):  # argv() passes the configured directory instead of the HF cache
-            cmd += f" --local-dir {self.argv()[-1]}"
-        return cmd
+        return f"uvx --from huggingface_hub hf download {o['repo']} --revision {o['revision']}"
 
     def installed(self) -> bool:
         return os.access(self.python, os.X_OK) and self.script.is_file()
@@ -99,11 +89,11 @@ class MossSoundEffectAdapter(SoundEffectAdapter):
     @property
     def loaded(self) -> bool:
         w = self.worker
-        return w is not None and self.ready is not None and not self._broken and w.alive()
+        return w is not None and self.ready is not None and w.alive()
 
     def _env(self) -> dict[str, str]:
         env = {k: v for k, v in os.environ.items() if k not in SCRUB_ENV}
-        cache = compile_cache_dir()
+        cache = user_cache_dir() / "torch-compile"  # persistent, so warm starts are fast
         env.setdefault("TORCHINDUCTOR_CACHE_DIR", str(cache / "inductor"))
         env.setdefault("TRITON_CACHE_DIR", str(cache / "triton"))
         env["PYTHONUNBUFFERED"] = "1"
@@ -113,18 +103,15 @@ class MossSoundEffectAdapter(SoundEffectAdapter):
 
     def argv(self) -> list[str]:
         o = self.entry.options
-        args = [str(self.python), str(self.script), "--compile", "1" if self.compile else "0"]
-        if o.get("model_dir"):  # a local copy instead of the HF cache (relative to the project root)
-            d = Path(o["model_dir"]).expanduser()
-            return args + ["--model-dir", str(d if d.is_absolute() else PROJECT_ROOT / d)]
-        return args + ["--repo", str(o["repo"]), "--revision", str(o["revision"])]
+        return [str(self.python), str(self.script), "--compile", "1" if self.compile else "0",
+                "--repo", str(o["repo"]), "--revision", str(o["revision"])]
 
     def load(self) -> None:
         if self.worker is not None:
             raise RuntimeError("the previous worker was not stopped")  # the manager unloads first
         if not self.installed():
             raise self.install_error()
-        self.warnings, self.ready, self._broken = [], None, False
+        self.warnings, self.ready = [], None
         if self.compile:
             for d in ("TORCHINDUCTOR_CACHE_DIR", "TRITON_CACHE_DIR"):
                 Path(self._env()[d]).mkdir(parents=True, exist_ok=True)
@@ -172,17 +159,12 @@ class MossSoundEffectAdapter(SoundEffectAdapter):
         """Stop and reap a worker that failed as a whole, so its GPU memory is released now. Returns how
         that went, for the error message. If it cannot be stopped it stays owned (self.worker set, the
         model current in the manager): nothing else loads until a later unload() succeeds."""
-        self._broken, self.ready = True, None
-        worker = self.worker
-        if worker is None:
-            return "It is stopped"
         try:
-            worker.stop(self.stop_grace)
-        except WorkerError as err:
-            log.error("%s: could not stop the failed worker: %s", self.entry.id, err.message)
-            return (f"It could not be stopped ({err.message}); no other model loads until it is "
+            self.unload()
+        except RuntimeError as err:
+            log.error("%s: could not stop the failed worker: %s", self.entry.id, err)
+            return (f"It could not be stopped ({err}); no other model loads until it is "
                     "(the next job or POST /v1/models/unload tries again)")
-        self.worker = None
         return "It is stopped"
 
     def _worker_failed(self, e: WorkerError, when: str, clip: Optional[str] = None) -> TTSError:
@@ -204,9 +186,8 @@ class MossSoundEffectAdapter(SoundEffectAdapter):
         try:
             worker.stop(self.stop_grace)
         except WorkerError as e:
-            self._broken = True
             raise RuntimeError(e.message) from None  # self.worker stays set: the next unload tries again
-        self.worker, self._broken = None, False
+        self.worker = None
 
     def release_cache(self) -> None:
         if not self.loaded:
