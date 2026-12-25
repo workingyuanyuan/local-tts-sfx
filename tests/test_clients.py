@@ -182,8 +182,6 @@ def test_server_unreachable_is_reported(monkeypatch):
     assert r.is_error and error_of(r)["code"] == "server_unreachable"
 
 
-# --- regressions from review (step 3, round 1) ---------------------------------------------------
-
 def test_mcp_call_respects_wait_deadline(tts, tmp_path):
     t0 = time.monotonic()
     r = call("generate_speech", text="被卡住的工作。", output_path=str(tmp_path / "slow.wav"), wait_seconds=0.5)
@@ -264,8 +262,6 @@ def test_cli_non_utf8_file_and_quoted_fetch_command(tts, tmp_path, capsys):
     fetch = json.loads(capsys.readouterr().out)["fetch_command"]
     assert f"'{out}'" in fetch and fetch.endswith("--overwrite")
 
-
-# --- regressions from review (step 3, round 2) ---------------------------------------------------
 
 def _slow_server(head: bytes, body_byte: bytes, before_head: bool):
     """Raw HTTP server sending one byte every 80 ms (headers and/or body). Returns (url, state)."""
@@ -464,8 +460,6 @@ def test_cli_job_save_failure_keeps_job_context(tts, tmp_path, capsys):
     assert err["code"] == "io_error" and err["job_id"] == jid and "tts job" in err["fetch_command"]
 
 
-# --- regressions from review (step 4, round 1) ---------------------------------------------------
-
 def test_failed_job_is_terminal_not_resumable(tts, tmp_path, capsys):
     FAIL_GEN["on"] = True
     GATE.set()
@@ -476,8 +470,6 @@ def test_failed_job_is_terminal_not_resumable(tts, tmp_path, capsys):
     err = json.loads(capsys.readouterr().err)["error"]
     assert err["job_status"] == "failed" and err["job_id"] and "fetch_command" not in err
 
-
-# --- regressions from review (step 4, round 2) ---------------------------------------------------
 
 def test_pending_names_path_and_next_call(tts, tmp_path):
     out = tmp_path / "pend.wav"
@@ -493,8 +485,6 @@ def test_unknown_job_says_resubmit(tts):
     assert err["code"] == "unknown_job" and "generate_speech again" in err["recovery"]
     assert "get_speech_job" not in err["recovery"]
 
-
-# --- regressions from review (step 4, round 3) ---------------------------------------------------
 
 def test_following_next_finishes_a_regeneration(tts, tmp_path):
     out = tmp_path / "again.wav"
@@ -541,8 +531,6 @@ def test_cli_job_unknown_job_has_no_fetch_command(tts, tmp_path, capsys, monkeyp
     err = json.loads(capsys.readouterr().err)["error"]
     assert err["code"] == "unknown_job" and err["job_id"] == jid and "fetch_command" not in err
 
-
-# --- final audit -------------------------------------------------------------------------------
 
 def test_lost_submit_response_is_retried_without_a_second_job(tts, client, monkeypatch):
     original = tts._request
