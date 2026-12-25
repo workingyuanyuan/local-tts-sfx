@@ -267,7 +267,6 @@ def test_cli_non_utf8_file_and_quoted_fetch_command(tts, tmp_path, capsys):
 
 def _slow_server(head: bytes, body_byte: bytes, before_head: bool):
     """Raw HTTP server sending one byte every 80 ms (headers and/or body). Returns (url, state)."""
-    import socket
     import threading as th
     srv = socket.socket()
     srv.bind(("127.0.0.1", 0))
@@ -322,7 +321,6 @@ def test_request_wall_clock_limit_in_every_phase(phase):
 
 def test_gzip_response_is_decoded_once():
     import gzip
-    import socket
     import threading as th
     body = gzip.compress(json.dumps({"id": "x", "status": "running"}).encode())
     srv = socket.socket()
