@@ -334,7 +334,7 @@ def physical_cores(topology: Path = Path("/sys/devices/system/cpu")) -> int:
     for cpu in allowed:
         try:
             siblings = (topology / f"cpu{cpu}/topology/thread_siblings_list").read_text().strip()
-        except OSError:
+        except (OSError, ValueError):
             siblings = ""
         if not siblings:
             return len(allowed)
