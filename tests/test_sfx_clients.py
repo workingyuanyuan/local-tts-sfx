@@ -254,8 +254,6 @@ def test_install_agent_rules_never_creates_or_touches_agents_md_without_blocks(t
     assert agents.read_text() == "mine\n" and not (agents.parent / "AGENTS.md.bak-local-tts").exists()
 
 
-# --- review regressions ------------------------------------------------------------------------------
-
 def snapshot(root: Path) -> dict[str, bytes]:
     return {str(p.relative_to(root)): (p.read_bytes() if p.is_file() else b"<dir>") for p in sorted(root.rglob("*"))}
 
