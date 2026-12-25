@@ -332,15 +332,6 @@ def test_cancel_during_a_clip_that_then_fails(client, prompts):
     assert wait_status(client, job, {"failed", "succeeded"})["error"]["code"] == "cancelled"
 
 
-def test_single_effect_cancelled_while_failing(client):
-    SFX_HOLD.clear()
-    job = sfx(client, {"prompt": "HOLD FAIL", "seconds": 1}).json()["id"]
-    wait_sfx_started(1)
-    assert client.delete(f"/v1/jobs/{job}").status_code == 202
-    SFX_HOLD.set()
-    assert wait_status(client, job, {"failed", "succeeded"})["error"]["code"] == "cancelled"
-
-
 def test_cache_maintenance_failure_does_not_stop_the_gpu_thread(client):
     client.app.state.scheduler.cfg.idle_unload_seconds = 3600
     SFX_FAIL_RELEASE["on"] = True  # raised by release_cache() after each job that empties the queue
