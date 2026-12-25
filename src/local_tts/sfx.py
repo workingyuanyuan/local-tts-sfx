@@ -107,13 +107,7 @@ def generate_effects(adapter: SoundEffectAdapter, req: SoundEffectRequest,
             res.generation_seconds = time.perf_counter() - t
             if clip_time:
                 clip_time(res.generation_seconds)
-            audio = np.asarray(out.audio, dtype=np.float32)
-            if audio.ndim != 2 or audio.shape[1] == 0 or out.sample_rate != adapter.sample_rate:
-                res.error = {"code": "sfx_invalid_output", "message": f"Clip '{clip.id}': the model returned "
-                             f"audio of shape {audio.shape} at {out.sample_rate} Hz.",
-                             **({} if name is None else {"clip": name})}
-            else:
-                res.audio = audio
+            res.audio = np.asarray(out.audio, dtype=np.float32)
         results.append(res)
         if progress:
             progress(i + 1, total)
