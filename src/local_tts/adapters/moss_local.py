@@ -104,33 +104,8 @@ class MossLocalAdapter(Adapter):
 
     def generate(self, text: str, *, language: Optional[str], reference: Any,
                  max_frames: int, seed: Optional[int]) -> SegmentAudio:
-        p = self.processor
-        msg = p.build_user_message(text=text, reference=None if reference is None else [reference],
-                                   language=LANGUAGES[language] if language else None)
-        if seed is not None:
-            torch.manual_seed(seed)
-        with torch.no_grad():
-            batch = p([msg], mode="generation")
-            outputs = self.model.generate(
-                input_ids=batch["input_ids"].to("cuda"),
-                attention_mask=batch["attention_mask"].to("cuda"),
-                max_new_tokens=max_frames,
-                do_sample=True,
-                **self.entry.options["sampling"],
-            )
-            start_length, generation_ids = outputs[0]
-            # Rows after the audio-start row are the generated frames; the loop only produces
-            # `max_frames` of them when it never sampled the end token.
-            frames = int(generation_ids.shape[0]) - 1 - int(start_length)
-            message = p.decode(outputs)[0]
-        sr = int(p.model_config.sampling_rate)
-        wavs = [] if message is None else [w for w in message.audio_codes_list if w.numel()]
-        audio = torch.cat(wavs, dim=-1).float().cpu().numpy() if wavs else torch.zeros(2, 0).numpy()
-
-        codes = generation_ids[:, 1:]
-        codes = codes[~codes.eq(int(p.model_config.audio_pad_token_id)).all(dim=1)]
-        return SegmentAudio(audio=audio, sample_rate=sr, frames=frames, truncated=frames >= max_frames,
-                            reference=codes[:MAX_SEGMENT_REFERENCE_FRAMES].contiguous() if len(codes) else None)
+        return self.generate_batch([text], language=language, reference=reference, max_frames=[max_frames],
+                                   seed=seed)[0]
 
     def generate_batch(self, texts: list[str], *, language: Optional[str], reference: Any,
                        max_frames: list[int], seed: Optional[int]) -> list[SegmentAudio]:
