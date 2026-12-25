@@ -210,8 +210,6 @@ def _pause_pieces(paragraph: str) -> list[str]:
     rest = paragraph[pos:]
     if rest.strip() or not pieces:
         pieces.append(rest)
-    else:
-        pieces[-1] += rest
     return pieces
 
 
