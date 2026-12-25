@@ -170,8 +170,6 @@ def test_cli_clips(tts, tmp_path, capsys):
     assert json.loads(capsys.readouterr().err)["error"]["code"] == "invalid_input"
 
 
-# --- review regressions ------------------------------------------------------------------------------
-
 def test_repeated_fetches_skip_identical_files_and_restore_missing_ones(tts, tmp_path, monkeypatch):
     GATE.set()
     out = tmp_path / "again"
