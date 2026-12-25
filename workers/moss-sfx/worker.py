@@ -32,8 +32,6 @@ import time
 import traceback
 
 MAX_HEADER_BYTES = 1 << 20
-# Requests carry no payload; a request header is small. Anything bigger is a protocol error.
-MAX_REQUEST_BYTES = 1 << 20
 
 
 class WorkerFailure(Exception):
@@ -67,13 +65,7 @@ def read_message(inp) -> dict:
     (size,) = struct.unpack(">I", _read_exact(inp, 4))
     if size > MAX_HEADER_BYTES:
         raise WorkerFailure("bad_request", f"header of {size} bytes")
-    header = json.loads(_read_exact(inp, size))
-    nbytes = int(header.get("nbytes", 0))
-    if nbytes:
-        if nbytes > MAX_REQUEST_BYTES:
-            raise WorkerFailure("bad_request", f"request payload of {nbytes} bytes")
-        _read_exact(inp, nbytes)
-    return header
+    return json.loads(_read_exact(inp, size))  # requests carry no payload
 
 
 def setup_channels():
