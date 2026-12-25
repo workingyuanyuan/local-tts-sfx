@@ -151,9 +151,7 @@ class Scheduler:
 
     def _cancel(self, job_id: str) -> tuple[Job, bool]:
         """Caller holds the lock."""
-        job = self.jobs.get(job_id)
-        if job is None:
-            raise TTSError("unknown_job", f"Unknown or expired job '{job_id}'.", 404)
+        job = self.get(job_id)
         if job.status == "queued":
             self.pending.remove(job)
             err = TTSError("cancelled", "The job was cancelled before it started.", 409)
