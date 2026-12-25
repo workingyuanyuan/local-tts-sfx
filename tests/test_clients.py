@@ -27,6 +27,10 @@ def tts(client, monkeypatch, tmp_path):
     return c
 
 
+async def down(*a, **k):
+    raise ClientError("server_unreachable", "down")
+
+
 # --- paths -------------------------------------------------------------------------------------
 
 def test_resolve_output_path(tmp_path, monkeypatch):
@@ -190,8 +194,6 @@ def test_mcp_call_respects_wait_deadline(tts, tmp_path):
 
 
 def test_error_after_submit_carries_job_id(tts, tmp_path, monkeypatch):
-    async def down(*a, **k):
-        raise client_module.ClientError("server_unreachable", "down")
     monkeypatch.setattr(tts, "job", down)
     out = tmp_path / "lost.wav"
     err = error_of(call("generate_speech", text="送出後斷線。", output_path=str(out)))
@@ -377,8 +379,6 @@ def test_overwrite_retry_after_output_exists(tts, tmp_path):
 
 
 def test_recovery_failure_keeps_job_context(tts, monkeypatch):
-    async def down(*a, **k):
-        raise ClientError("server_unreachable", "down")
     monkeypatch.setattr(tts, "job", down)
     err = error_of(call("get_speech_job", job_id="abc123"))
     assert err["code"] == "server_unreachable" and err["job_id"] == "abc123" and "recovery" in err
@@ -507,9 +507,6 @@ def test_next_and_recovery_survive_quotes_in_paths(tts, tmp_path, monkeypatch):
     out = tmp_path / "actor's \"take\".wav"
     pend = call("generate_speech", text="引號。", output_path=str(out), wait_seconds=0.2).structured_content
     assert pend["next"]["arguments"]["output_path"] == str(out)
-
-    async def down(*a, **k):
-        raise client_module.ClientError("server_unreachable", "down")
     monkeypatch.setattr(tts, "job", down)
     err = error_of(call("get_speech_job", job_id=pend["job_id"], output_path=str(out), wait_seconds=0.5))
     args = json.loads(err["recovery"][err["recovery"].index("{"):err["recovery"].rindex("}") + 1])
@@ -555,8 +552,6 @@ def test_unknown_jobs_are_not_remembered(tts):
 
 
 def test_cli_job_wait_failure_keeps_job_context(tts, tmp_path, capsys, monkeypatch):
-    async def down(*a, **k):
-        raise ClientError("server_unreachable", "down")
     monkeypatch.setattr(tts, "job", down)
     out = tmp_path / "later.wav"
     assert cli.main(["job", "known123", "--wait", "-o", str(out), "-q"]) == 1
@@ -604,8 +599,6 @@ def test_cli_prints_warnings(tts, tmp_path, capsys, monkeypatch):
 
 
 def test_cli_job_keeps_extensionless_path_until_format_known(tts, tmp_path, capsys, monkeypatch):
-    async def down(*a, **k):
-        raise ClientError("server_unreachable", "down")
     monkeypatch.setattr(tts, "job", down)
     out = tmp_path / "narration"
     assert cli.main(["job", "known123", "--wait", "-o", str(out), "-q"]) == 1
@@ -685,9 +678,7 @@ def test_requests_share_one_grace_period(tts, tmp_path, monkeypatch):
 
 
 def test_known_final_snapshot_is_not_polled_again(tts):
-    async def unreachable(*a, **k):
-        raise ClientError("server_unreachable", "down")
-    tts.job = unreachable
+    tts.job = down
     for status in ("succeeded", "failed"):
         last = {"id": "j1", "status": status}
         assert asyncio.run(tts.wait("j1", client_module.Deadline(45), last=last)) is last
