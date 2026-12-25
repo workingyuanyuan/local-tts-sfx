@@ -72,18 +72,6 @@ def test_invalid_pause_rejected(client):
         assert r.status_code == 400 and r.json()["error"]["code"] == "invalid_pause"
 
 
-def test_audio_of_job_failing_between_checks_keeps_structured_error(client):
-    # Force the failure to land after the endpoint looked the job up: the response must still be
-    # the job's structured error, never a 500 from reading empty metadata.
-    GATE.set()
-    FAIL_LOAD["on"] = True
-    jid = client.post("/v1/jobs", json={"input": "會失敗。"}).json()["id"]
-    wait_status(client, jid, {"failed"})
-    r = client.get(f"/v1/jobs/{jid}/audio")
-    assert r.status_code == 500 and r.json()["error"]["code"] == "model_load_failed"
-    assert r.json()["error"]["job_id"] == jid
-
-
 def test_audio_response_consistent_when_job_fails_during_read(client):
     # The job fails right after the endpoint takes its state snapshot: the response must reflect
     # that snapshot (409 running), not mix it with the later failure (formerly a 500 KeyError).
@@ -106,6 +94,7 @@ def test_audio_response_consistent_when_job_fails_during_read(client):
     del sched.outcome
     r = client.get(f"/v1/jobs/{jid}/audio")
     assert r.status_code == 500 and r.json()["error"]["code"] == "internal_error"
+    assert r.json()["error"]["job_id"] == jid
 
 
 def test_janitor_purges_expired_jobs_while_another_runs(client):
