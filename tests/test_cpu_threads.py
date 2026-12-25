@@ -29,3 +29,17 @@ def test_only_allowed_cpus_count(monkeypatch, tmp_path):
 
 def test_no_topology_falls_back_to_the_cpus(monkeypatch, tmp_path):
     assert config.physical_cores(fake_cpus(monkeypatch, tmp_path, {}, allowed=range(6))) == 6
+
+
+def test_empty_topology_falls_back_to_the_cpus(monkeypatch, tmp_path):
+    assert config.physical_cores(fake_cpus(monkeypatch, tmp_path, {c: "" for c in range(6)})) == 6
+
+
+def test_no_affinity_call_falls_back_to_the_cpu_count(monkeypatch, tmp_path):
+    def denied(_):
+        raise PermissionError
+    monkeypatch.setattr(os, "cpu_count", lambda: 12)
+    monkeypatch.setattr(os, "sched_getaffinity", denied)
+    assert config.physical_cores(tmp_path) == 12
+    monkeypatch.delattr(os, "sched_getaffinity")
+    assert config.physical_cores(tmp_path) == 12

@@ -87,8 +87,9 @@ models:
     perf_mode: "off"
     # Tokens of text + reference + generated audio per request (fits a 30 s reference and a 30 s segment).
     context_length: 4096
-    # CPU threads. auto = physical cores, at most 16; or a number. Measured with all 40 expert layers on the CPU:
-    # 16 threads 55.3 s, 8 threads 58.8 s, 24 threads 85.1 s for the same text (docs/speed-report.md).
+    # CPU threads. auto = physical cores, at most 16; or a number. More threads than cores is slower: with all 40
+    # expert layers on the CPU, 8 cores with 16 hardware threads gave RTF 0.66-0.68 with 8 threads and 0.83 or
+    # worse with 16 (docs/speed-report.md).
     threads: auto
     # Hard upper bound on frames per segment (21.5 frames/s, ~95 s).
     max_new_tokens: 2048

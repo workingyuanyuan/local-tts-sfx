@@ -324,14 +324,21 @@ def _voice_entry(name: str, v: Any, base: Path, models: dict[str, ModelEntry], p
 
 def physical_cores(topology: Path = Path("/sys/devices/system/cpu")) -> int:
     """Physical cores this process may use (two hardware threads of one core count once). Falls back to the
-    number of CPUs where Linux does not say which threads share a core."""
-    allowed = os.sched_getaffinity(0)
+    number of CPUs where the system does not say which threads share a core. Never raises: every adapter is
+    built when the service starts."""
+    try:
+        allowed = os.sched_getaffinity(0)
+    except (AttributeError, OSError):  # not Linux, or forbidden by a sandbox
+        return os.cpu_count() or 4
     cores = set()
     for cpu in allowed:
         try:
-            cores.add((topology / f"cpu{cpu}/topology/thread_siblings_list").read_text().strip())
+            siblings = (topology / f"cpu{cpu}/topology/thread_siblings_list").read_text().strip()
         except OSError:
+            siblings = ""
+        if not siblings:
             return len(allowed)
+        cores.add(siblings)
     return len(cores)
 
 
