@@ -267,12 +267,6 @@ def _manager_with(*adapters):
 
 
 
-def test_download_command_names_a_configured_model_dir(make_adapter, tmp_path):
-    assert make_adapter().download_command().endswith("--revision abc123")
-    a = make_adapter(model_dir=str(tmp_path / "weights"))
-    assert a.download_command().endswith(f"--revision abc123 --local-dir {tmp_path / 'weights'}")
-
-
 def in_thread(fn, limit: float = 20.0):
     """Run fn in a thread; fail (instead of hanging the suite) if it does not return within `limit`."""
     out = {}

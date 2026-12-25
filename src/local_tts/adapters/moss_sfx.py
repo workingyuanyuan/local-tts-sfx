@@ -69,10 +69,7 @@ class MossSoundEffectAdapter(SoundEffectAdapter):
 
     def download_command(self) -> str:
         o = self.entry.options
-        cmd = f"uvx --from huggingface_hub hf download {o['repo']} --revision {o['revision']}"
-        if o.get("model_dir"):  # argv() passes the configured directory instead of the HF cache
-            cmd += f" --local-dir {self.argv()[-1]}"
-        return cmd
+        return f"uvx --from huggingface_hub hf download {o['repo']} --revision {o['revision']}"
 
     def installed(self) -> bool:
         return os.access(self.python, os.X_OK) and self.script.is_file()
@@ -113,11 +110,8 @@ class MossSoundEffectAdapter(SoundEffectAdapter):
 
     def argv(self) -> list[str]:
         o = self.entry.options
-        args = [str(self.python), str(self.script), "--compile", "1" if self.compile else "0"]
-        if o.get("model_dir"):  # a local copy instead of the HF cache (relative to the project root)
-            d = Path(o["model_dir"]).expanduser()
-            return args + ["--model-dir", str(d if d.is_absolute() else PROJECT_ROOT / d)]
-        return args + ["--repo", str(o["repo"]), "--revision", str(o["revision"])]
+        return [str(self.python), str(self.script), "--compile", "1" if self.compile else "0",
+                "--repo", str(o["repo"]), "--revision", str(o["revision"])]
 
     def load(self) -> None:
         if self.worker is not None:
