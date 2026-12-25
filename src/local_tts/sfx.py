@@ -75,8 +75,6 @@ def generate_effects(adapter: SoundEffectAdapter, req: SoundEffectRequest,
     """Generate every clip in order. A clip error in SFX_CLIP_ERRORS fails only that clip (all clips
     failing fails the job); any other error fails the job. `cancelled` is checked before each clip (the
     clip in progress finishes and is discarded). `clip_time` receives each clip's generation seconds."""
-    if not isinstance(adapter, SoundEffectAdapter):
-        raise TTSError("wrong_model_kind", f"Model '{req.model.id}' is not a sound-effect model.", 400)
     total = len(req.clips)
     if progress:
         progress(0, total)
