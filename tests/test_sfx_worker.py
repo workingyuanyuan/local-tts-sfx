@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from local_tts.adapters import ADAPTERS
-from local_tts.adapters.moss_sfx import MossSoundEffectAdapter, compile_cache_dir
+from local_tts.adapters.moss_sfx import MossSoundEffectAdapter
 from local_tts.adapters.sfx_worker import WorkerError, WorkerProcess
 from local_tts.config import ModelEntry, Registry
 from local_tts.engine import ModelManager
@@ -184,8 +184,7 @@ def test_worker_environment_and_arguments(make_adapter, monkeypatch, tmp_path):
     a = make_adapter(compile=False)
     env = a._env()
     assert "PYTHONPATH" not in env and env["TORCHDYNAMO_DISABLE"] == "1"
-    assert env["TORCHINDUCTOR_CACHE_DIR"] == str(compile_cache_dir() / "inductor")
-    assert compile_cache_dir() == tmp_path / "cache" / "torch-compile"
+    assert env["TORCHINDUCTOR_CACHE_DIR"] == str(tmp_path / "cache" / "torch-compile" / "inductor")
     assert a.argv()[2:] == ["--compile", "0", "--repo", "Org/Model", "--revision", "abc123"]
     assert "TORCHDYNAMO_DISABLE" not in make_adapter(compile=True)._env()
 

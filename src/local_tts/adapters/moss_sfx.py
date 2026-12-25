@@ -26,12 +26,6 @@ log = logging.getLogger(__name__)
 SCRUB_ENV = ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "PYTHONSTARTUP", "PYTHONSAFEPATH")
 
 
-def compile_cache_dir() -> Path:
-    """Persistent per-user cache for torch.compile kernels (Inductor and Triton), so warm starts are fast:
-    LOCAL_TTS_CACHE_DIR, else $XDG_CACHE_HOME/local-tts (~/.cache/local-tts), + /torch-compile."""
-    return user_cache_dir() / "torch-compile"
-
-
 def c_compiler() -> Optional[str]:
     """What the worker will find (it decides for itself; this is for status before a load)."""
     cc = os.environ.get("CC")
@@ -100,7 +94,7 @@ class MossSoundEffectAdapter(SoundEffectAdapter):
 
     def _env(self) -> dict[str, str]:
         env = {k: v for k, v in os.environ.items() if k not in SCRUB_ENV}
-        cache = compile_cache_dir()
+        cache = user_cache_dir() / "torch-compile"  # persistent, so warm starts are fast
         env.setdefault("TORCHINDUCTOR_CACHE_DIR", str(cache / "inductor"))
         env.setdefault("TRITON_CACHE_DIR", str(cache / "triton"))
         env["PYTHONUNBUFFERED"] = "1"
