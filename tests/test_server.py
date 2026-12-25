@@ -117,8 +117,6 @@ def test_janitor_purges_expired_jobs_while_another_runs(client):
     GATE.set()
 
 
-# --- final audit -------------------------------------------------------------------------------
-
 def test_oversized_body_rejected_before_parsing(client):
     big = {"input": "短。", "padding": "x" * (300 * 1024)}
     r = client.post("/v1/jobs", json=big)
