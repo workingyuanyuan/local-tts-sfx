@@ -382,18 +382,12 @@ class FishDrama3Adapter(Adapter):
     def _stop_child(self) -> str:
         """Stop and reap the child (now, so its GPU memory is free). If it cannot be stopped it stays
         owned (the model stays current in the manager) and a later unload() tries again."""
-        self._ready = False
-        proc = self.proc
-        if proc is None:
-            return "It is stopped"
         try:
-            proc.stop(self.stop_grace)
-        except WorkerError as err:
-            log.error("%s: could not stop audio.cpp: %s", self.entry.id, err.message)
-            return (f"It could not be stopped ({err.message}); no other model loads until it is "
+            self.unload()
+        except RuntimeError as err:
+            log.error("%s: could not stop audio.cpp: %s", self.entry.id, err)
+            return (f"It could not be stopped ({err}); no other model loads until it is "
                     "(the next job or POST /v1/models/unload tries again)")
-        self.proc = None
-        self._drop_tmpdir()
         return "It is stopped"
 
     def _drop_tmpdir(self) -> None:
