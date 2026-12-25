@@ -1,23 +1,13 @@
 """Clips jobs through HTTP, the MCP tools and the CLI (fake adapter, no GPU)."""
-import asyncio
 import json
-
-import mcp
 
 from local_tts import cli, mcp_server
 from tests.fakes import GATE
-from tests.test_clients import error_of, tts  # noqa: F401 - fixture
+from tests.test_clients import call, error_of, tts  # noqa: F401 - fixture
 from tests.test_server import wait_status
 
 # The fake adapter returns 1 s of audio for any text: short text passes, long text "drops speech".
 BAD = "這一頁的旁白特別長，" * 6 + "所以假的模型只生成一秒鐘的音訊，會被判定為漏唸而失敗。"
-
-
-def call(tool, **args):
-    async def go():
-        async with mcp.Client(mcp_server.server) as c:
-            return await c.call_tool(tool, args)
-    return asyncio.run(go())
 
 
 def clips_body(*texts, **extra):
