@@ -5,7 +5,6 @@ import time
 import weakref
 
 import numpy as np
-import pytest
 from fastapi.testclient import TestClient
 
 from local_tts import config as config_module
