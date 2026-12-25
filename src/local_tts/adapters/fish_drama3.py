@@ -31,7 +31,7 @@ import soundfile as sf
 
 from local_tts.adapters.base import Adapter, SegmentAudio
 from local_tts.adapters.sfx_worker import ChildProcess, WorkerError
-from local_tts.config import PROJECT_ROOT, VoiceEntry, user_cache_dir
+from local_tts.config import PROJECT_ROOT, VoiceEntry, physical_cores, user_cache_dir
 from local_tts.errors import TTSError
 
 log = logging.getLogger(__name__)
@@ -190,7 +190,7 @@ class FishDrama3Adapter(Adapter):
                           else perf_mode(entry.id, o.get("perf_mode", "off"), "models.yaml"))
         self.context_length = int(o.get("context_length", 4096))
         threads = o.get("threads", "auto")
-        self.threads = min(16, os.cpu_count() or 4) if threads == "auto" else int(threads)
+        self.threads = min(16, physical_cores()) if threads == "auto" else int(threads)
         self.max_new_tokens = int(o.get("max_new_tokens", 2048))
         self.sampling = dict(o.get("sampling", {}))
         self.text_chunk_size = max(20000, int(o.get("text_chunk_size", 20000)))

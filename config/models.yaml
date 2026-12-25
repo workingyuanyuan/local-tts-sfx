@@ -87,7 +87,10 @@ models:
     perf_mode: "off"
     # Tokens of text + reference + generated audio per request (fits a 30 s reference and a 30 s segment).
     context_length: 4096
-    threads: auto   # CPU threads: the number of CPUs, at most 16
+    # CPU threads. auto = physical cores, at most 16; or a number. Measured on one 8-core CPU with 16 hardware
+    # threads (40 expert layers on the CPU, cuda_perf): RTF 0.66-0.68 with 8 threads, 0.83-2.73 with 16
+    # (docs/speed-report.md).
+    threads: auto
     # Hard upper bound on frames per segment (21.5 frames/s, ~95 s).
     max_new_tokens: 2048
     # Upstream sampling defaults.
