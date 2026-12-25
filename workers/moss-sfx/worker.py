@@ -179,11 +179,7 @@ def c_compiler() -> str | None:
 
 
 def resolve_weights(args) -> str:
-    """The model directory: --model-dir, else the pinned snapshot in the default HF cache. Never downloads."""
-    if args.model_dir:
-        if not os.path.isfile(os.path.join(args.model_dir, "model_index.json")):
-            raise WorkerFailure("weights_missing", f"No model files (model_index.json) in {args.model_dir}.")
-        return args.model_dir
+    """The model directory: the pinned snapshot in the default HF cache. Never downloads."""
     from huggingface_hub import snapshot_download
     try:
         return snapshot_download(args.repo, revision=args.revision, local_files_only=True)
@@ -240,13 +236,10 @@ def load_moss(args):
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--repo", help="Hugging Face repo id (weights are taken from the local cache only)")
-    p.add_argument("--revision", help="pinned revision of --repo")
-    p.add_argument("--model-dir", help="a local model directory instead of --repo/--revision")
+    p.add_argument("--repo", required=True, help="Hugging Face repo id (weights are taken from the local cache only)")
+    p.add_argument("--revision", required=True, help="pinned revision of --repo")
     p.add_argument("--compile", type=int, choices=(0, 1), default=1)
     args = p.parse_args(argv)
-    if not args.model_dir and not (args.repo and args.revision):
-        p.error("give --model-dir, or --repo and --revision")
     args.compile = bool(args.compile)
     inp, out = setup_channels()
     return serve(inp, out, lambda: load_moss(args))
