@@ -114,7 +114,6 @@ def test_mcp_clips_pending_partial_and_recovery(tts, tmp_path):
     assert by_id["s3"]["stage"] == "delivery" and by_id["s3"]["error"]["code"] == "output_exists"
     assert "generate_speech_clips with only those clips" in res["recovery"]
     assert '"overwrite": true' in res["recovery"]
-    first = (out / "s1.wav").stat().st_mtime_ns
 
     mcp_server.JOBS.clear()  # an MCP restart: the files already written are recognized, not rewritten
     res = call("get_speech_clips", job_id=pend["job_id"], output_dir=str(out), overwrite=True).structured_content
@@ -123,7 +122,6 @@ def test_mcp_clips_pending_partial_and_recovery(tts, tmp_path):
     mcp_server.JOBS.clear()
     res = call("get_speech_clips", job_id=pend["job_id"], output_dir=str(out)).structured_content
     assert {c["id"]: c["status"] for c in res["clips"]}["s3"] == "completed"  # identical file: no output_exists
-    assert (out / "s1.wav").stat().st_mtime_ns >= first
 
 
 def test_mcp_wrong_fetch_tool_for_the_job_kind(tts, tmp_path):
