@@ -160,17 +160,12 @@ class MossSoundEffectAdapter(SoundEffectAdapter):
         """Stop and reap a worker that failed as a whole, so its GPU memory is released now. Returns how
         that went, for the error message. If it cannot be stopped it stays owned (self.worker set, the
         model current in the manager): nothing else loads until a later unload() succeeds."""
-        self._broken, self.ready = True, None
-        worker = self.worker
-        if worker is None:
-            return "It is stopped"
         try:
-            worker.stop(self.stop_grace)
-        except WorkerError as err:
-            log.error("%s: could not stop the failed worker: %s", self.entry.id, err.message)
-            return (f"It could not be stopped ({err.message}); no other model loads until it is "
+            self.unload()
+        except RuntimeError as err:
+            log.error("%s: could not stop the failed worker: %s", self.entry.id, err)
+            return (f"It could not be stopped ({err}); no other model loads until it is "
                     "(the next job or POST /v1/models/unload tries again)")
-        self.worker = None
         return "It is stopped"
 
     def _worker_failed(self, e: WorkerError, when: str, clip: Optional[str] = None) -> TTSError:
