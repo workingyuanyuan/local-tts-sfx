@@ -322,6 +322,19 @@ def _voice_entry(name: str, v: Any, base: Path, models: dict[str, ModelEntry], p
                       reference_audio=ref, models=list(v.get("models", [])), transcript=transcript)
 
 
+def physical_cores(topology: Path = Path("/sys/devices/system/cpu")) -> int:
+    """Physical cores this process may use (two hardware threads of one core count once). Falls back to the
+    number of CPUs where Linux does not say which threads share a core."""
+    allowed = os.sched_getaffinity(0)
+    cores = set()
+    for cpu in allowed:
+        try:
+            cores.add((topology / f"cpu{cpu}/topology/thread_siblings_list").read_text().strip())
+        except OSError:
+            return len(allowed)
+    return len(cores)
+
+
 def needs_transcript(model: ModelEntry) -> bool:
     """Whether cloning a voice with this model needs the words of the reference recording."""
     return bool(model.options.get("voice_needs_transcript", False))
