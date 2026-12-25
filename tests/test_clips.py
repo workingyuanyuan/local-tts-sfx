@@ -70,7 +70,7 @@ def test_clips_request_validation(client):
     e = err({"clips": [{"id": "a", "input": "x。", "voice": "v"}]})
     assert e["code"] == "unsupported_parameter" and e["supported"] == ["id", "input"]
     e = err(clips_body("x。"), path="/v1/audio/speech")
-    assert e["code"] == "unsupported_parameter" and e["parameters"] == ["clips"]
+    assert e["code"] == "unsupported_parameter" and e["parameters"] == ["clips"] and "voice" in e["supported"]
 
 
 # --- MCP ---------------------------------------------------------------------------------------------
@@ -203,11 +203,6 @@ def test_clip_ids_with_a_trailing_newline_are_rejected(client, tmp_path):
         assert e.code == "invalid_clip_id"
     else:
         raise AssertionError("accepted")
-
-
-def test_speech_endpoint_lists_its_own_parameters_for_clips(client):
-    err = client.post("/v1/audio/speech", json={"input": "x。", "clips": []}).json()["error"]
-    assert err["parameters"] == ["clips"] and "input" in err["supported"] and "voice" in err["supported"]
 
 
 def test_cli_terminal_clips_failure_says_how_to_recover(tts, tmp_path, capsys):
