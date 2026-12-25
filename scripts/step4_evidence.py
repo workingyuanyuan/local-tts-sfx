@@ -1,8 +1,6 @@
 """Summarize the local-tts usage in an agent transcript.
 
 Usage: step4_evidence.py claude <stream.jsonl> | codex <events.jsonl>
-       step4_evidence.py pairs <evidence.json> <dir>   write each script to <dir>/<audio name>.txt and
-                                                       print "<script>\\t<audio>" lines
 Prints JSON:
   calls             local-tts tool calls per tool, counting every attempt (also failed or unfinished)
   speech_completed  generate_speech/get_speech_job results with status "completed"
@@ -16,7 +14,6 @@ Prints JSON:
 Exits non-zero when the transcript cannot be parsed or is incomplete.
 """
 import json
-import os
 import re
 import sys
 from collections import Counter
@@ -145,17 +142,5 @@ def codex(path: str) -> dict:
     return t.summary()
 
 
-def pairs(evidence: str, out_dir: str) -> None:
-    os.makedirs(out_dir, exist_ok=True)
-    for audio, text in json.load(open(evidence, encoding="utf-8")).get("scripts", {}).items():
-        src = os.path.join(out_dir, os.path.basename(audio) + ".txt")
-        open(src, "w", encoding="utf-8").write(text)
-        print(f"{src}\t{audio}")
-
-
 if __name__ == "__main__":
-    kind = sys.argv[1]
-    if kind == "pairs":
-        pairs(sys.argv[2], sys.argv[3])
-    else:
-        print(json.dumps({"claude": claude, "codex": codex}[kind](sys.argv[2]), ensure_ascii=False))
+    print(json.dumps({"claude": claude, "codex": codex}[sys.argv[1]](sys.argv[2]), ensure_ascii=False))
