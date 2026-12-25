@@ -36,7 +36,6 @@ class SoundEffectRequest:
     cfg_scale: Optional[float] = None
     # Attributes shared with speech requests, so job listings and voice checks treat both alike.
     voice: ClassVar[None] = None
-    language: ClassVar[None] = None
 
     @property
     def text(self) -> str:
