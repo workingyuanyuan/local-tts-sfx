@@ -191,13 +191,23 @@ def _show_clips(r: dict, a) -> int:
     return 0 if r["status"] == "completed" else EXIT_PARTIAL
 
 
-def _read_clips(source: str) -> list[tuple[str, str]]:
+def _read_clips(source: str, field: str, optional: tuple[str, ...] = ()) -> list[dict]:
+    """The clips of a JSON file ("-" = stdin): each has an id and `field`, and may have the `optional` ones."""
     raw = sys.stdin.buffer.read() if source == "-" else open(source, "rb").read()
     try:
         data = json.loads(raw.decode("utf-8"))
-        clips = [(str(c["id"]), str(c["text"])) for c in data]
+        if not isinstance(data, list):
+            raise TypeError("not a list")
+        clips = []
+        for c in data:
+            unknown = sorted(set(c) - {"id", field, *optional})
+            if unknown:
+                raise ClientError("invalid_input", f"{source}: unsupported clip field(s) {', '.join(unknown)}; "
+                                  f"a clip has {', '.join(('id', field, *optional))}.", parameters=unknown)
+            clips.append({"id": str(c["id"]), field: str(c[field])} | {k: c.get(k) for k in optional})
     except (UnicodeDecodeError, ValueError, KeyError, TypeError) as e:
-        raise ClientError("invalid_input", f"{source}: expected a JSON list of {{\"id\": ..., \"text\": ...}} "
+        shape = ", ".join([f'"{k}": ...' for k in ("id", field)] + [f'"{k}"?: ...' for k in optional])
+        raise ClientError("invalid_input", f"{source}: expected a JSON list of {{{shape}}} "
                           f"({type(e).__name__}: {e}).") from None
     if not clips:
         raise ClientError("invalid_input", f"{source}: no clips.")
@@ -205,7 +215,7 @@ def _read_clips(source: str) -> list[tuple[str, str]]:
 
 
 async def cmd_clips(c: TTSClient, a) -> int:
-    clips = _read_clips(a.file)
+    clips = [(x["id"], x["text"]) for x in _read_clips(a.file, "text")]
     directory = resolve_output_dir(a.dir)
     fmt = a.format or "wav"
     for path in clip_paths(directory, [i for i, _ in clips], fmt).values():
@@ -216,30 +226,8 @@ async def cmd_clips(c: TTSClient, a) -> int:
     return await _finish_single(c, a, job, directory, deadline, "tts clips", clips=True)
 
 
-def _read_sfx_clips(source: str) -> list[dict]:
-    raw = sys.stdin.buffer.read() if source == "-" else open(source, "rb").read()
-    try:
-        data = json.loads(raw.decode("utf-8"))
-        if not isinstance(data, list):
-            raise TypeError("not a list")
-        clips = []
-        for c in data:
-            unknown = sorted(set(c) - {"id", "prompt", "seconds", "seed"})
-            if unknown:
-                raise ClientError("invalid_input", f"{source}: unsupported clip field(s) {', '.join(unknown)}; "
-                                  "a clip has id, prompt, seconds and seed.", parameters=unknown)
-            clips.append({"id": str(c["id"]), "prompt": str(c["prompt"]), "seconds": c.get("seconds"),
-                          "seed": c.get("seed")})
-    except (UnicodeDecodeError, ValueError, KeyError, TypeError) as e:
-        raise ClientError("invalid_input", f"{source}: expected a JSON list of {{\"id\": ..., \"prompt\": ..., "
-                          f"\"seconds\"?: ..., \"seed\"?: ...}} ({type(e).__name__}: {e}).") from None
-    if not clips:
-        raise ClientError("invalid_input", f"{source}: no clips.")
-    return clips
-
-
 async def cmd_sfx_clips(c: TTSClient, a) -> int:
-    clips = _read_sfx_clips(a.file)
+    clips = _read_clips(a.file, "prompt", ("seconds", "seed"))
     directory = resolve_output_dir(a.dir)
     fmt = a.format or "wav"
     for path in clip_paths(directory, [x["id"] for x in clips], fmt).values():
