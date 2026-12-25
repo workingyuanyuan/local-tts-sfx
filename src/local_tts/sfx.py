@@ -85,7 +85,6 @@ def generate_effects(adapter: SoundEffectAdapter, req: SoundEffectRequest,
         name = None if req.single else clip.id
         res = EffectResult(clip.id, clip.seconds, clip.seed)
         t = time.perf_counter()
-        out = None
         try:
             out = adapter.generate(clip.prompt, seconds=clip.seconds, seed=clip.seed,
                                    num_inference_steps=req.num_inference_steps, cfg_scale=req.cfg_scale, clip=name)
