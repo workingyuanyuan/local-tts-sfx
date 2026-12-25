@@ -229,8 +229,6 @@ def test_mcp_tools_and_cli_for_voices_jobs_and_unload(tts, tmp_path, capsys):
     assert json.loads(capsys.readouterr().err)["error"]["code"] == "unknown_voice"
 
 
-# --- review regressions ------------------------------------------------------------------------------
-
 def test_long_compressed_upload_is_rejected_before_decoding(client):
     buf = io.BytesIO()
     sf.write(buf, np.zeros((48000 * 600, 1), np.float32), 48000, format="FLAC")  # 10 min, a few KB
