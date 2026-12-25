@@ -24,10 +24,6 @@ def frames(path: Path) -> tuple[int, int, int]:
         return w.getframerate(), w.getnchannels(), w.getnframes()
 
 
-def run(coro):
-    return asyncio.run(coro)
-
-
 # --- client library ---------------------------------------------------------------------------------
 
 def test_client_single_effect_and_clips(tts, tmp_path):
@@ -42,7 +38,7 @@ def test_client_single_effect_and_clips(tts, tmp_path):
         with pytest.raises(ClientError) as e:
             await tts.save(cj, tmp_path / "x.wav", False)
         return one, many, e.value
-    one, many, wrong = run(go())
+    one, many, wrong = asyncio.run(go())
     assert one["status"] == "completed" and one["kind"] == "sfx" and one["seed"] == 4
     assert one["seconds_requested"] == 1.5 and "voice" not in one and "segments" not in one
     assert frames(tmp_path / "door.wav") == (100, 1, 150)
