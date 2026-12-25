@@ -6,10 +6,10 @@ FAKE_AC_LOG (one JSON line each) so tests can see what was sent.
 
 Behaviour (environment): FAKE_AC_MODE = ok (default) | missing_lib | no_gpu | oom_load | bind_busy (exit as
 if the port was taken while FAKE_AC_BIND_FAILS > 0, decremented in FAKE_AC_COUNTER) | wrong_id |
-never_ready. FAKE_AC_LOAD_DELAY: seconds before listening. FAKE_AC_IGNORE_TERM=1 ignores SIGTERM.
+never_ready. FAKE_AC_IGNORE_TERM=1 ignores SIGTERM.
 Texts containing CRASH exit mid-request, HANG never answer, HUGE send an oversized body, BAD malformed
 JSON, OOM report CUDA out of memory (HTTP 500), REJECT get HTTP 400, LIMIT hit the token limit, WRONGRATE
-answer 24 kHz, BADCODES send vq_codes of the wrong shape, SILENT return no frames.
+answer 24 kHz, BADCODES send vq_codes of the wrong shape.
 """
 import base64
 import io
@@ -77,7 +77,6 @@ def main() -> None:
     if MODE == "never_ready":
         while True:
             time.sleep(1)
-    time.sleep(float(os.environ.get("FAKE_AC_LOAD_DELAY", "0")))
     served_id = "someone-else" if MODE == "wrong_id" else model["id"]
 
     class Handler(BaseHTTPRequestHandler):
@@ -133,7 +132,7 @@ def main() -> None:
                 self.wfile.write(b'{"audio":"' + b"A" * (64 << 20))
                 return
             limit = int(opts.get("max_tokens", 2048))
-            n = 0 if "SILENT" in text else frames_for(text)
+            n = frames_for(text)
             reached = "LIMIT" in text or n >= limit
             n = min(n, limit)
             codes = [[(i * 7 + j) % 4096 for j in range(n)] for i in range(10)]
@@ -141,7 +140,7 @@ def main() -> None:
                 codes = codes[:9]
             take = base64.b64encode(json.dumps({"vq_codes": codes, "text": text}).encode()).decode()
             rate = 24000 if "WRONGRATE" in text else SR
-            d = {"audio": wav_b64(n, rate) if n else wav_b64(0), "sample_rate": rate, "channels": 1,
+            d = {"audio": wav_b64(n, rate), "sample_rate": rate, "channels": 1,
                  "custom_schema_output": {"data": {"wall_ms": 1.0, "reached_limit": reached, "frames": n}},
                  "artifacts": [{"id": "drama3_take", "kind": "acoustic_tokens", "payload": take}]}
             self.reply(200, json.dumps(d).encode())
