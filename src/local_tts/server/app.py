@@ -328,26 +328,19 @@ def build_app() -> FastAPI:
             raise TTSError(error["code"], error["message"], http_status, job_id=job.id, **details)
         if status != "succeeded":
             raise TTSError("job_not_finished", f"Job '{job.id}' is {status}.", 409, job_status=status)
+        info = m if clip is None else next(c for c in m["clips"] if c["id"] == clip)
+        if info.get("status", "succeeded") != "succeeded":
+            raise TTSError("clip_failed", f"Clip '{clip}' failed: {info['error']['message']}", 409,
+                           job_id=job.id, clip=clip, clip_error=info["error"])
         if job.request.kind == "sfx":
-            info = m if clip is None else next(c for c in m["clips"] if c["id"] == clip)
-            if info.get("status", "succeeded") != "succeeded":
-                raise TTSError("clip_failed", f"Clip '{clip}' failed: {info['error']['message']}", 409,
-                               job_id=job.id, clip=clip, clip_error=info["error"])
             headers = {"X-TTS-Job-Id": job.id, "X-TTS-Kind": "sfx", "X-TTS-Model": quote(m["model"]),
                        "X-TTS-Duration": str(info["duration"]), "X-TTS-Sample-Rate": str(m["sample_rate"]),
                        "X-TTS-Channels": str(m["channels"]), "X-TTS-Seed": str(info["seed"])}
             return Response(audio, media_type=m["content_type"], headers=headers)
-        segments, duration = m["segments"], m["duration"]
-        if clip is not None:
-            info = next(c for c in m["clips"] if c["id"] == clip)
-            if info["status"] != "succeeded":
-                raise TTSError("clip_failed", f"Clip '{clip}' failed: {info['error']['message']}", 409,
-                               job_id=job.id, clip=clip, clip_error=info["error"])
-            segments, duration = info["segments"], info["duration"]
         headers = {  # names may be non-ASCII (registry keys), so they are percent-encoded
             "X-TTS-Job-Id": job.id, "X-TTS-Model": quote(m["model"]), "X-TTS-Voice": quote(m["voice"] or ""),
-            "X-TTS-Duration": str(duration), "X-TTS-Sample-Rate": str(m["sample_rate"]),
-            "X-TTS-Channels": str(m["channels"]), "X-TTS-Segments": str(segments),
+            "X-TTS-Duration": str(info["duration"]), "X-TTS-Sample-Rate": str(m["sample_rate"]),
+            "X-TTS-Channels": str(m["channels"]), "X-TTS-Segments": str(info["segments"]),
             "X-TTS-Language": quote(m["language"] or ""), "X-TTS-Retries": str(m["retries"]),
             "X-TTS-Splits": str(m["splits"]),
         }
