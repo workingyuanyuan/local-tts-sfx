@@ -216,9 +216,6 @@ class Scheduler:
                 out.append(d)
             return out
 
-    def _model_loaded(self, model_id: str) -> bool:
-        return self.manager.loaded_model == model_id
-
     def _load_estimate(self, model: str) -> float:
         prior = DEFAULT_SFX_LOAD_SECONDS if self.manager.adapter(model).kind == "sfx" else DEFAULT_LOAD_SECONDS
         return self.load_seconds.get(model, prior)
