@@ -148,12 +148,8 @@ def _error(e: Exception, **context: Any) -> ToolError:
                                "be resumed. Fix the cause above if there is one (e.g. rephrase or shorten the "
                                f"named segment) and call {submit} again.")
     elif context.get("job_id"):
-        if clips:
-            args = _clips_args(context["job_id"], context.get("output_dir"), context.get("overwrite", False),
-                               context.get("timeline", False))
-        else:
-            args = _resume_args(context["job_id"], context.get("output_path"), context.get("overwrite", False),
-                                context.get("timeline", False))
+        args = _resume_args(context["job_id"], context.get("output_dir" if clips else "output_path"),
+                            context.get("overwrite", False), context.get("timeline", False), clips=clips)
         context["recovery"] = (f"The job may still be running; call {fetch} with "
                                f"{json.dumps(args, ensure_ascii=False)} instead of resubmitting.")
     context.pop("overwrite", None)
@@ -166,22 +162,12 @@ def _clamp_wait(wait_seconds: float) -> float:
     return max(0.0, min(float(wait_seconds), MAX_WAIT))
 
 
-def _resume_args(job_id: str, path, overwrite: bool, timeline: bool = False) -> dict[str, Any]:
-    """get_speech_job arguments that finish the job as requested, even after an MCP restart."""
+def _resume_args(job_id: str, path, overwrite: bool, timeline: bool = False, clips: bool = False) -> dict[str, Any]:
+    """get_speech_job (or, with `clips`, get_speech_clips) arguments that finish the job as requested, even
+    after an MCP restart."""
     args: dict[str, Any] = {"job_id": job_id}
     if path is not None:
-        args["output_path"] = str(path)
-    if overwrite:
-        args["overwrite"] = True
-    if timeline:
-        args["timeline"] = True
-    return args
-
-
-def _clips_args(job_id: str, directory, overwrite: bool, timeline: bool) -> dict[str, Any]:
-    args: dict[str, Any] = {"job_id": job_id}
-    if directory is not None:
-        args["output_dir"] = str(directory)
+        args["output_dir" if clips else "output_path"] = str(path)
     if overwrite:
         args["overwrite"] = True
     if timeline:
@@ -345,7 +331,7 @@ def _clips_pending(job_id: str, job: dict, directory: Path, overwrite: bool, tim
                    kind: str = "tts") -> dict[str, Any]:
     return pending(job) | {"clips_total": job.get("clips_total"), "output_dir": str(directory),
                            "next": {"tool": MCP_TOOLS[kind, True][1],
-                                    "arguments": _clips_args(job_id, directory, overwrite, timeline)}}
+                                    "arguments": _resume_args(job_id, directory, overwrite, timeline, clips=True)}}
 
 
 def _clips_recovery(result: dict[str, Any], overwrite: bool, timeline: bool, kind: str = "tts") -> dict[str, Any]:
@@ -361,7 +347,7 @@ def _clips_recovery(result: dict[str, Any], overwrite: bool, timeline: bool, kin
                      f"and call {MCP_TOOLS[kind, True][0]} with only those clips ({how}).")
     if deliver:
         exists = any(c["error"].get("code") == "output_exists" for c in deliver)
-        args = _clips_args(result["job_id"], result["output_dir"], overwrite or exists, timeline)
+        args = _resume_args(result["job_id"], result["output_dir"], overwrite or exists, timeline, clips=True)
         notes.append(f"Clips {', '.join(c['id'] for c in deliver)} were not written (see each error): call "
                      f"{MCP_TOOLS[kind, True][1]} with {json.dumps(args, ensure_ascii=False)}"
                      + (" (overwrite replaces the existing files)." if exists and not overwrite else "."))
