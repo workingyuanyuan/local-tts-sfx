@@ -246,9 +246,7 @@ async def _deliver(job_id: str, entry: JobEntry, output_path: Optional[str], ove
         if path in entry.saved:
             return with_timeline(entry.saved[path], timeline)
         job = await client.wait(job_id, deadline, last=last)
-        if job.get("clips_total") is not None:
-            raise ClientError("clips_job", f"Job {job_id} is a clips job: use {MCP_TOOLS[kind, True][1]}.",
-                              job_id=job_id)
+        _check_shape(job_id, job, kind, False)
         if job["status"] in ("queued", "running"):
             return _pending(job_id, pending(job), path, overwrite, timeline, kind)
         result = await client.save(job, path, overwrite)
@@ -315,9 +313,7 @@ async def _deliver_clips(job_id: str, entry: JobEntry, output_dir: Optional[str]
         return _clips_pending(job_id, job, directory, overwrite, timeline, kind)
     try:
         job = await client.wait(job_id, deadline, last=last)
-        if job.get("clips_total") is None:
-            raise ClientError("not_a_clips_job", f"Job {job_id} has one audio: use {MCP_TOOLS[kind, False][1]}.",
-                              job_id=job_id)
+        _check_shape(job_id, job, kind, True)
         if job["status"] in ("queued", "running"):
             return _clips_pending(job_id, job, directory, overwrite, timeline, kind)
         result = await client.save_clips(job, directory, overwrite)  # skips files already identical
