@@ -230,10 +230,6 @@ class FishDrama3Adapter(Adapter):
     def weights_path(self) -> Optional[str]:
         """The pinned GGUF in the Hugging Face cache (offline lookup), else None."""
         o = self.entry.options
-        if o.get("weights_path"):  # a local copy instead of the HF cache
-            p = Path(o["weights_path"]).expanduser()
-            p = p if p.is_absolute() else PROJECT_ROOT / p
-            return str(p) if p.is_file() else None
         try:
             from huggingface_hub import try_to_load_from_cache
             found = try_to_load_from_cache(o["repo"], o["file"], revision=o["revision"])

@@ -47,7 +47,8 @@ def make_adapter(monkeypatch, tmp_path):
 
     def make(model_id="fish-drama3", **options):
         a = FishDrama3Adapter(ModelEntry(model_id, "fish_drama3", "",
-                                         OPTIONS | {"runtime": str(runtime), "weights_path": str(weights)} | options))
+                                         OPTIONS | {"runtime": str(runtime)} | options))
+        a.weights_path = lambda: str(weights)
         a.server, a.command, a.stop_grace = Path(sys.executable), [sys.executable, str(FAKE)], 1.0
         made.append(a)
         return a
@@ -172,7 +173,8 @@ def test_missing_runtime_and_weights(make_adapter, tmp_path):
     with pytest.raises(TTSError) as e:
         a.load()
     assert e.value.code == "model_not_installed" and e.value.details["install_command"] == "scripts/install_fish_drama3.sh"
-    b = make_adapter(weights_path=str(tmp_path / "absent.gguf"))
+    b = make_adapter()
+    b.weights_path = lambda: None
     with pytest.raises(TTSError) as e:
         b.load()
     assert e.value.code == "model_weights_missing" and "hf download Org/Drama m.gguf" in e.value.details["download_command"]
