@@ -106,10 +106,10 @@ def test_cli_no_wait_then_job_fetch(tts, tmp_path, capsys):
 
 # --- MCP ---------------------------------------------------------------------------------------
 
-def call(name, **args):
+def call(tool, **args):
     async def go():
         async with mcp.Client(mcp_server.server) as c:
-            return await c.call_tool(name, args)
+            return await c.call_tool(tool, args)
     return asyncio.run(go())
 
 
