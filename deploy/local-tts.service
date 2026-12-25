@@ -14,7 +14,12 @@ Environment=HF_HUB_DISABLE_PROGRESS_BARS=1
 Environment=PYTHONUNBUFFERED=1
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
 Restart=on-failure
+# Wait 5 s after the first failure, longer after each further one, at most 2 min: a failure that lasts
+# (the port is taken, a broken .venv) must not start Python every 5 s for days. systemd counts the failures
+# since the last `systemctl start`/`restart`. systemd before 254 ignores the two lines and keeps 5 s.
 RestartSec=5
+RestartSteps=6
+RestartMaxDelaySec=120
 TimeoutStopSec=30
 
 [Install]
