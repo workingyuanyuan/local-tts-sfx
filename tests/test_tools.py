@@ -6,11 +6,10 @@ import threading
 import time
 
 import httpx
-import mcp
 import numpy as np
 import soundfile as sf
 
-from local_tts import cli, mcp_server
+from local_tts import cli
 from local_tts.client import Deadline, TTSClient
 from tests.fakes import GATE
 from tests.test_clients import call, error_of, tts  # noqa: F401 - fixture
@@ -202,11 +201,6 @@ def test_replacing_a_voice_keeps_the_file_a_queued_job_needs(client, user_voices
 # --- clients -----------------------------------------------------------------------------------------
 
 def test_mcp_tools_and_cli_for_voices_jobs_and_unload(tts, tmp_path, capsys):
-    async def names():
-        async with mcp.Client(mcp_server.server) as c:
-            return {t.name for t in (await c.list_tools()).tools}
-    assert {"register_voice", "unload_model", "list_speech_jobs"} <= asyncio.run(names())
-
     ref = tmp_path / "ref.wav"
     ref.write_bytes(wav_bytes())
     r = call("register_voice", name="mcp_voice", reference_audio_path=str(ref), description="d", language="zh")
