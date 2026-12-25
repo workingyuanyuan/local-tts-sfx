@@ -221,8 +221,7 @@ def load_moss(args):
         log(f"compile warm-up took {warmup_seconds}s")
     info = {"sample_rate": int(pipe.sample_rate), "max_seconds": float(pipe.max_inference_seconds),
             "compile": bool(args.compile), "compile_note": note, "load_seconds": round(load_seconds, 2),
-            "warmup_seconds": warmup_seconds, "torch": torch.__version__,
-            "device": torch.cuda.get_device_name(0), "model_dir": model_dir}
+            "warmup_seconds": warmup_seconds}
     return generate, release, info
 
 
